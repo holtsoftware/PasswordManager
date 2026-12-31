@@ -95,8 +95,10 @@ public:
     void signature(const QByteArray& challenge, bool create, std::function<void(QByteArray)> done) override
     {
         NSString* const why = reason();
+        // Unlike a lambda, a block doesn't copy what a reference refers to, and the caller's value is gone by then.
+        const QByteArray copy = challenge;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ // it waits for the user
-            QByteArray result = sign(challenge, create, why);
+            QByteArray result = sign(copy, create, why);
             QMetaObject::invokeMethod(qApp, [done, result] { done(result); }, Qt::QueuedConnection);
         });
     }
@@ -126,12 +128,8 @@ private:
     static bool makeSecret()
     {
         // Gone if the enrolled faces or fingerprints change, or the passcode is turned off.
-#if TARGET_OS_SIMULATOR // has no passcode, so it can't keep items that need one
-        const CFStringRef accessible = kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
-#else
-        const CFStringRef accessible = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly;
-#endif
-        SecAccessControlRef access = SecAccessControlCreateWithFlags(nullptr, accessible, kSecAccessControlBiometryCurrentSet, nullptr);
+        SecAccessControlRef access = SecAccessControlCreateWithFlags(nullptr, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+                                                                     kSecAccessControlBiometryCurrentSet, nullptr);
         QByteArray secret = randomBytes(32);
         if (!access || secret.isEmpty())
             return false;
