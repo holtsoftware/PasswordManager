@@ -25,6 +25,13 @@ void Clipboard::copySecret(const QString& text)
     auto* data = new QMimeData;
     data->setText(text);
     data->setData(u"x-kde-passwordManagerHint"_s, "secret"); // Klipper then leaves it out of its history
+#ifdef Q_OS_WIN
+    // The same for Windows' clipboard history, its cloud clipboard, and other clipboard programs.
+    const QByteArray no(4, '\0');
+    data->setData(u"application/x-qt-windows-mime;value=\"CanIncludeInClipboardHistory\""_s, no);
+    data->setData(u"application/x-qt-windows-mime;value=\"CanUploadToCloudClipboard\""_s, no);
+    data->setData(u"application/x-qt-windows-mime;value=\"ExcludeClipboardContentFromMonitorProcessing\""_s, no);
+#endif
     QGuiApplication::clipboard()->setMimeData(data);
     copied_ = hash(text);
     timer_.start();

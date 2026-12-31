@@ -23,6 +23,9 @@ int main(int argc, char* argv[])
     // Follow the Plasma theme unless the user picked another style.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
+#else
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
+        QQuickStyle::setStyle(u"Fusion"_s);
 #endif
 
     VaultController controller(createSecretStore(), createSystemAuth());

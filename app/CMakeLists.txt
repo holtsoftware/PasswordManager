@@ -11,7 +11,7 @@ qt_add_qml_module(pmapp
         src/entryeditor.cpp src/entryeditor.h
         src/entrymodel.cpp src/entrymodel.h
         src/onedrive.cpp src/onedrive.h
-        src/platform.cpp src/platform.h
+        src/platform.h
         src/pm.h
         src/vaultcontroller.cpp src/vaultcontroller.h
     QML_FILES
@@ -24,10 +24,17 @@ qt_add_qml_module(pmapp
         qml/SetupPage.qml
         qml/TrashPage.qml
         qml/UnlockPage.qml)
-target_include_directories(pmapp PUBLIC src)
+target_include_directories(pmapp PUBLIC src PRIVATE ../browser)
 target_link_libraries(pmapp
     PUBLIC pmcore Qt6::Concurrent Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
-    PRIVATE Qt6::DBus Qt6::Network Qt6::NetworkAuth KF6::Kirigami PolkitQt6-1::Core Qt6Keychain::Qt6Keychain)
+    PRIVATE Qt6::Network Qt6::NetworkAuth KF6::Kirigami)
+if(WIN32)
+    target_sources(pmapp PRIVATE src/platform_win.cpp)
+    target_link_libraries(pmapp PRIVATE crypt32 wtsapi32 runtimeobject)
+else()
+    target_sources(pmapp PRIVATE src/platform_linux.cpp)
+    target_link_libraries(pmapp PRIVATE Qt6::DBus PolkitQt6-1::Core Qt6Keychain::Qt6Keychain)
+endif()
 
 # From registering the app with Microsoft. Not a secret. OneDrive is hidden without it.
 set(PM_ONEDRIVE_CLIENT_ID "" CACHE STRING "Microsoft application (client) ID for OneDrive")
@@ -39,8 +46,10 @@ target_link_libraries(passwordmanager PRIVATE pmapp pmappplugin)
 set_target_properties(passwordmanager PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 
 install(TARGETS passwordmanager pmcore ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(FILES data/io.github.holtsoftware.passwordmanager.desktop DESTINATION ${KDE_INSTALL_APPDIR})
-install(FILES data/io.github.holtsoftware.passwordmanager.policy DESTINATION ${KDE_INSTALL_DATADIR}/polkit-1/actions)
+if(NOT WIN32)
+    install(FILES data/io.github.holtsoftware.passwordmanager.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+    install(FILES data/io.github.holtsoftware.passwordmanager.policy DESTINATION ${KDE_INSTALL_DATADIR}/polkit-1/actions)
+endif()
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)

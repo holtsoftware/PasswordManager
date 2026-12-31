@@ -25,5 +25,6 @@ public:
 
 std::unique_ptr<SecretStore> createSecretStore();
 std::unique_ptr<SystemAuth> createSystemAuth();
+QString systemAuthName(); // to complete "Unlock with ..."
 // Calls `locked` whenever the user's screen locks.
 void watchScreenLock(QObject* context, std::function<void()> locked);

@@ -34,6 +34,7 @@ class VaultController : public QObject {
     Q_PROPERTY(bool oneDriveReady READ oneDriveReady NOTIFY oneDriveChanged) // signed in
     Q_PROPERTY(bool oneDriveSignInNeeded READ oneDriveSignInNeeded NOTIFY oneDriveChanged) // for the current vault
     Q_PROPERTY(bool systemUnlockSupported READ systemUnlockSupported CONSTANT)
+    Q_PROPERTY(QString systemUnlockName READ systemUnlockName CONSTANT)
     Q_PROPERTY(bool systemUnlockEnabled READ systemUnlockEnabled WRITE setSystemUnlockEnabled NOTIFY systemUnlockChanged)
     Q_PROPERTY(bool systemUnlockReady READ systemUnlockReady NOTIFY systemUnlockChanged) // can be used right now
 public:
@@ -60,6 +61,7 @@ public:
     bool oneDriveReady() const { return oneDriveReady_; }
     bool oneDriveSignInNeeded() const { return usesOneDrive() && oneDrive_->signInNeeded(); }
     bool systemUnlockSupported() const { return auth_->available(); }
+    static QString systemUnlockName() { return systemAuthName(); }
     bool systemUnlockEnabled() const;
     void setSystemUnlockEnabled(bool enabled);
     bool systemUnlockReady() const;

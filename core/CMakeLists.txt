@@ -61,10 +61,6 @@ if(BUILD_TESTING)
     # Uses the shared library, as apps do.
     add_executable(pmcore_capi_tests tests/capi_test.cpp)
     target_link_libraries(pmcore_capi_tests PRIVATE pmcore pm_warnings Catch2::Catch2WithMain)
-    if(WIN32)
-        add_custom_command(TARGET pmcore_capi_tests POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:pmcore> $<TARGET_FILE_DIR:pmcore_capi_tests>)
-    endif()
     catch_discover_tests(pmcore_capi_tests)
 endif()
 

@@ -1,4 +1,6 @@
 // The native messaging host, with this test as both the browser and the app.
+#include "socketname.h"
+
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -20,14 +22,12 @@ class HostTest : public QObject {
     }
     void start(QProcess& p)
     {
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert(u"XDG_RUNTIME_DIR"_s, runtime_.path());
-        p.setProcessEnvironment(env);
         p.start(QStringLiteral(PM_BROWSER_HOST_PATH), QStringList());
         QVERIFY(p.waitForStarted());
     }
 
 private Q_SLOTS:
+    void initTestCase() { qputenv("XDG_RUNTIME_DIR", runtime_.path().toUtf8()); } // not the real app's
     void appNotRunning()
     {
         QProcess p;
@@ -46,7 +46,7 @@ private Q_SLOTS:
     void passesMessagesWhole()
     {
         QLocalServer app;
-        QVERIFY(app.listen(runtime_.filePath(u"passwordmanager-browser"_s)));
+        QVERIFY(app.listen(browserSocketName()));
         QProcess p;
         start(p);
         const QByteArray one = frame(R"({"id":1})"), two = frame("{\"id\":2,\"x\":\"" + QByteArray(200000, 'x') + "\"}");

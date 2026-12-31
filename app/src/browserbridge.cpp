@@ -1,5 +1,6 @@
 #include "browserbridge.h"
 #include "pm.h"
+#include "socketname.h"
 #include "vaultcontroller.h"
 
 #include <QDateTime>
@@ -7,7 +8,6 @@
 #include <QJsonDocument>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
-#include <QStandardPaths>
 #include <QUrl>
 #include <cstring>
 #include <vector>
@@ -118,7 +118,7 @@ BrowserBridge::~BrowserBridge()
 
 QString BrowserBridge::defaultSocketPath()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + u"/passwordmanager-browser"_s;
+    return browserSocketName();
 }
 
 bool BrowserBridge::listen(const QString& path)

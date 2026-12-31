@@ -86,7 +86,7 @@ Kirigami.ScrollablePage {
                 Controls.TextField {
                     Layout.fillWidth: true
                     readOnly: true
-                    text: decodeURIComponent(page.folder.toString().replace("file://", ""))
+                    text: decodeURIComponent(page.folder.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, ""))
                     placeholderText: qsTr("A folder that syncs, such as Nextcloud")
                 }
                 Controls.Button {

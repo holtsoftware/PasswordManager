@@ -98,7 +98,9 @@ private Q_SLOTS:
         c->createVault(u"Home"_s, password);
         QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
         QVERIFY(QFile::exists(home() + u"/vault.meta"_s));
+#ifndef Q_OS_WIN // there, the folder is already private to the user
         QCOMPARE(QFile::permissions(VaultController::vaultsFolder()) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+#endif
         key_ = c->recoveryKey();
         QCOMPARE(key_.size(), 67);
         QVERIFY(!c->saveRecoverySheet(QUrl::fromLocalFile(home() + u"/sheet.txt"_s))); // not next to the vault
@@ -516,6 +518,31 @@ private Q_SLOTS:
         QVERIFY(!c->generatePassphrase(6).isEmpty());
     }
 
+#ifdef Q_OS_WIN
+    void windowsStore()
+    {
+        const auto store = createSecretStore();
+        QString error = u"-"_s;
+        QByteArray value;
+        const QByteArray secret("a\0b", 3);
+        store->write(u"test"_s, secret, [&](const QString& e) { error = e; });
+        QTRY_COMPARE(error, QString());
+        store->read(u"test"_s, [&](const QByteArray& v, const QString& e) { value = v; error = e; });
+        QTRY_COMPARE(value, secret);
+        const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + u"/secrets"_s);
+        QFile file(dir.filePath(u"test"_s));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains(secret));
+        file.close();
+        QVERIFY(QFile::copy(dir.filePath(u"test"_s), dir.filePath(u"other"_s)));
+        store->read(u"other"_s, [&](const QByteArray& v, const QString& e) { value = v; error = e; });
+        QTRY_VERIFY(!error.isEmpty()); // swapped files don't open
+        QVERIFY(value.isEmpty());
+        store->read(u"missing"_s, [&](const QByteArray&, const QString& e) { error = e + u"!"_s; });
+        QTRY_VERIFY(error.size() > 1 && error.endsWith(u'!'));
+    }
+#endif
+
     // Requests that a broken or hostile program could send.
     void browserMisuse()
     {
@@ -526,8 +553,10 @@ private Q_SLOTS:
         QTemporaryDir dir;
         const QString path = dir.filePath(u"socket"_s);
         QVERIFY(bridge.listen(path));
+#ifndef Q_OS_WIN
         const auto info = QFile::permissions(path);
         QVERIFY(!(info & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther)));
+#endif
         const auto send = [](QLocalSocket& s, QByteArray json) {
             json.replace('\'', '"');
             const auto size = static_cast<quint32>(json.size());
@@ -741,7 +770,11 @@ private Q_SLOTS:
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_LINUX
     QQuickStyle::setStyle(u"org.kde.desktop"_s);
+#else
+    QQuickStyle::setStyle(u"Fusion"_s);
+#endif
     AppTest test;
     return QTest::qExec(&test, argc, argv);
 }

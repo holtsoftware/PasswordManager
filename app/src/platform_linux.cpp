@@ -1,5 +1,6 @@
 #include "platform.h"
 
+#include <QCoreApplication>
 #include <QDBusConnection>
 #include <qt6keychain/keychain.h>
 #include <polkitqt1-authority.h>
@@ -95,6 +96,7 @@ private:
 
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<KeychainStore>(); }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<PolkitAuth>(); }
+QString systemAuthName() { return QCoreApplication::translate("Platform", "fingerprint"); }
 void watchScreenLock(QObject* context, std::function<void()> locked) { new ScreenLockWatcher(context, std::move(locked)); }
 
-#include "platform.moc"
+#include "platform_linux.moc"

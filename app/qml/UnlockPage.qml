@@ -57,7 +57,7 @@ Kirigami.Page {
             visible: Vault.systemUnlockReady
             enabled: !Vault.busy
             icon.name: "fingerprint"
-            text: qsTr("Unlock with fingerprint")
+            text: qsTr("Unlock with %1").arg(Vault.systemUnlockName)
             onClicked: Vault.unlockWithSystem()
         }
         Controls.BusyIndicator {

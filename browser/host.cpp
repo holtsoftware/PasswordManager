@@ -1,14 +1,20 @@
 // Native messaging host. Browsers and the app use the same framing (a 4-byte length, then JSON), so
 // messages are passed on whole. Browsers only start this for our own extension.
+#include "socketname.h"
+
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
-#include <QSocketNotifier>
-#include <QStandardPaths>
 #include <cstdio>
 #include <cstring>
+#include <thread>
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -43,11 +49,25 @@ static void toBrowser(const QByteArray& json)
     std::fflush(stdout);
 }
 
+// Waits for more from the browser. 0 when it has closed.
+static qsizetype readInput(char* buffer, unsigned size)
+{
+#ifdef Q_OS_WIN
+    return _read(0, buffer, size);
+#else
+    return ::read(STDIN_FILENO, buffer, size);
+#endif
+}
+
 int main(int argc, char* argv[])
 {
+#ifdef Q_OS_WIN
+    _setmode(0, _O_BINARY); // or line endings would be changed
+    _setmode(1, _O_BINARY);
+#endif
     QCoreApplication app(argc, argv);
     QLocalSocket socket;
-    const QString name = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + u"/passwordmanager-browser"_s;
+    const QString name = browserSocketName();
     QByteArray fromBrowser, fromApp;
 
     QObject::connect(&socket, &QLocalSocket::readyRead, &app, [&] {
@@ -58,13 +78,8 @@ int main(int argc, char* argv[])
     // The app was closed: end too, so that the extension starts over next time.
     QObject::connect(&socket, &QLocalSocket::disconnected, &app, &QCoreApplication::quit);
 
-    QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
-    QObject::connect(&input, &QSocketNotifier::activated, &app, [&] {
-        char buffer[65536];
-        const ssize_t n = ::read(STDIN_FILENO, buffer, sizeof buffer);
-        if (n <= 0)
-            return QCoreApplication::quit(); // the browser was closed
-        fromBrowser.append(buffer, n);
+    const auto received = [&](const QByteArray& data) {
+        fromBrowser += data;
         for (QByteArray m; take(fromBrowser, m);) {
             if (socket.state() != QLocalSocket::ConnectedState) {
                 socket.connectToServer(name);
@@ -76,6 +91,15 @@ int main(int argc, char* argv[])
             }
             socket.write(frame(m));
         }
-    });
-    return QCoreApplication::exec();
+    };
+    // On its own thread, as Windows can't wait for this and the socket together.
+    std::thread([&] {
+        char buffer[65536];
+        for (qsizetype n; (n = readInput(buffer, sizeof buffer)) > 0;)
+            QMetaObject::invokeMethod(&app, [&received, data = QByteArray(buffer, n)] { received(data); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(&app, &QCoreApplication::quit, Qt::QueuedConnection); // the browser was closed
+    }).detach();
+    const int result = QCoreApplication::exec();
+    std::fflush(stdout);
+    std::_Exit(result); // the thread may still be waiting, and uses what is in here
 }

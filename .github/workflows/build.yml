@@ -23,13 +23,42 @@ jobs:
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
   windows:
-    # Core library only, until the Windows app milestone.
     runs-on: windows-latest
+    env:
+      KF_VERSION: v6.24.0 # as in Ubuntu 26.04
+      KF_PREFIX: ${{ github.workspace }}\kf
     steps:
-      - uses: actions/checkout@v7 # older versions can't read SHA-256 repositories
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          arch: win64_msvc2022_64
+          modules: qtnetworkauth qtshadertools
+          cache: true
+      - uses: actions/cache@v5
+        id: kf
+        with:
+          path: kf
+          key: kf-${{ env.KF_VERSION }}-qt6.10.2
+      - name: Build Kirigami
+        if: steps.kf.outputs.cache-hit != 'true'
+        run: |
+          foreach ($name in 'extra-cmake-modules', 'kirigami') {
+            git clone --depth 1 --branch $env:KF_VERSION https://github.com/KDE/$name "$env:RUNNER_TEMP/$name"
+            if ($LASTEXITCODE) { exit 1 }
+            cmake -S "$env:RUNNER_TEMP/$name" -B "$env:RUNNER_TEMP/$name-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX" "-DCMAKE_INSTALL_PREFIX=$env:KF_PREFIX"
+            if ($LASTEXITCODE) { exit 1 }
+            cmake --build "$env:RUNNER_TEMP/$name-build" --target install
+            if ($LASTEXITCODE) { exit 1 }
+          }
       - run: vcpkg install openssl:x64-windows catch2:x64-windows nlohmann-json:x64-windows
       - run: >
-          cmake -S . -B build -A x64 -DPM_BUILD_APP=OFF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX"
           "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-      - run: cmake --build build --config Debug
-      - run: ctest --test-dir build -C Debug --output-on-failure
+      - run: cmake --build build
+      - name: Test
+        run: |
+          $env:PATH = "$env:KF_PREFIX\bin;$env:PATH"
+          $env:QML_IMPORT_PATH = "$env:KF_PREFIX\lib\qml"
+          ctest --test-dir build --output-on-failure
