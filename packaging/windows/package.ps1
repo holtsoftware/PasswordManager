@@ -33,6 +33,14 @@ try {
     $env:QML_IMPORT_PATH = $env:QT_PLUGIN_PATH = $null
     $app = Start-Process "$stage/passwordmanager.exe" -PassThru -RedirectStandardError "$Build/start.log"
     if ($app.WaitForExit(15000)) { Get-Content "$Build/start.log"; throw "The packaged app closed with exit code $($app.ExitCode)" }
+    try { # a picture of it, to look at
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+        [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+        New-Item -ItemType Directory -Force "$Build/screenshots" | Out-Null
+        $image.Save("$(Resolve-Path "$Build/screenshots")\packaged.png")
+    } catch { Write-Warning "No screenshot: $_" }
     Stop-Process $app
     $app.WaitForExit()
 } finally {

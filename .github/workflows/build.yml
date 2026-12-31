@@ -71,15 +71,22 @@ jobs:
         run: |
           $env:PATH = "$env:KF_PREFIX\bin;$env:PATH"
           $env:QML_IMPORT_PATH = "$env:KF_PREFIX\lib\qml"
-          $env:PM_SCREENSHOTS = (New-Item -ItemType Directory build/screenshots).FullName
           ctest --test-dir build --output-on-failure
+      - name: Take screenshots # with real windows, unlike the tests
+        if: always()
+        continue-on-error: true
+        run: |
+          $env:PATH = "$env:KF_PREFIX\bin;$env:PATH"
+          $env:QML_IMPORT_PATH = "$env:KF_PREFIX\lib\qml"
+          $env:PM_SCREENSHOTS = (New-Item -ItemType Directory -Force build/screenshots).FullName
+          build/bin/pmapp_test.exe -o "$env:PM_SCREENSHOTS/log.txt,txt"
+      - run: packaging/windows/package.ps1 -Build build -KfPrefix $env:KF_PREFIX
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-screenshots
           path: build/screenshots
           if-no-files-found: ignore
-      - run: packaging/windows/package.ps1 -Build build -KfPrefix $env:KF_PREFIX
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installer

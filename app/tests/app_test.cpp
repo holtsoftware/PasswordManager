@@ -4,12 +4,15 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QIcon>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -481,6 +484,37 @@ private Q_SLOTS:
         QVERIFY(c->error().isEmpty());
         QVERIFY(!c->openEntry(u"00000000000000000000000000000000"_s));
         idle(*c);
+    }
+
+    // Reads the names from the QML files, so that new ones are checked too.
+    void icons()
+    {
+        static const QRegularExpression icon(u"(?:icon\\.name|source): ([^\\n;]*)"_s), name(u"\"([a-z]+(?:-[a-z]+)*)\""_s);
+        QSet<QString> names;
+        const auto files = QDir(QStringLiteral(PM_QML_DIR)).entryInfoList({u"*.qml"_s});
+        for (const auto& info : files) {
+            QFile f(info.filePath());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QString text = QString::fromUtf8(f.readAll());
+            for (auto line = icon.globalMatch(text); line.hasNext();)
+                for (auto n = name.globalMatch(line.next().captured(1)); n.hasNext();)
+                    names << n.next().captured(1);
+        }
+        QVERIFY(names.size() > 20);
+#ifdef Q_OS_LINUX // there, icons come from the desktop, which isn't running in tests
+        const QString root = u"/usr/share/icons"_s;
+        if (!QFile::exists(root + u"/breeze/index.theme"_s))
+            QSKIP("The Breeze icons aren't installed");
+        QIcon::setThemeSearchPaths({root});
+        QIcon::setFallbackThemeName(u"breeze"_s);
+#endif
+        QStringList missing;
+        for (const QString& n : std::as_const(names))
+            if (QIcon::fromTheme(n).pixmap(22, 22).isNull())
+                missing << n;
+        QVERIFY2(missing.isEmpty(), qPrintable(u"theme '%1', fallback '%2', in %3, formats %4: "_s
+            .arg(QIcon::themeName(), QIcon::fallbackThemeName(), QIcon::themeSearchPaths().join(u','),
+                 QString::fromLatin1(QImageReader::supportedImageFormats().join(','))) + missing.join(u' ')));
     }
 
     void clipboard()
