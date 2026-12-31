@@ -216,7 +216,9 @@ jobs:
           target: default
           profile: pixel_6
           emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
-          script: packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots login-test.apk
+          script: |
+            packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots login-test.apk
+            packaging/android/try-fingerprint.sh android-screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -225,3 +227,20 @@ jobs:
             android-screenshots
             passwordmanager-${{ matrix.arch }}.apk
           if-no-files-found: ignore
+  ios: # the core library only, so far
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install ninja
+      - name: Install libraries
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$RUNNER_TEMP/vcpkg/vcpkg" install openssl:arm64-ios-simulator catch2:arm64-ios-simulator nlohmann-json:arm64-ios-simulator
+      - run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPM_BUILD_APP=OFF
+          -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_MACOSX_BUNDLE=OFF
+          -DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=arm64-ios-simulator
+      - run: cmake --build build -- -k 0
+      - run: packaging/ios/test-core.sh build
