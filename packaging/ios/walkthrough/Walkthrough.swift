@@ -18,29 +18,35 @@ final class Walkthrough: XCTestCase {
     }
     func tap(_ text: String, wait: TimeInterval = 15) {
         let e = element(text)
-        if !e.waitForExistence(timeout: wait) {
-            shot("failed")
-            return XCTFail("'\(text)' isn't on the screen")
-        }
+        XCTAssertTrue(e.waitForExistence(timeout: wait), "'\(text)' isn't on the screen")
         e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() // Qt's items don't always count as hittable
         sleep(1)
     }
-    // By tapping keys, because typeText() can't tell that one of Qt's fields has the focus.
+    // typeText() can't tell that one of Qt's fields has the focus, so this taps the keys on the screen.
+    // If the simulator hides them because it has a "real" keyboard, it uses that one.
+    var keysOnScreen: Bool { app.keyboards.keys["space"].isHittable || app.keyboards.keys["a"].isHittable }
     func type(_ text: String) {
         let keyboard = app.keyboards.firstMatch
-        if !keyboard.waitForExistence(timeout: 15) {
-            shot("failed")
-            return XCTFail("There is no keyboard")
-        }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 15), "There is no keyboard")
         let tip = keyboard.buttons["Continue"] // shown the first time a keyboard is used
-        if tip.exists { tip.tap() }
+        if tip.exists && tip.isHittable { tip.tap() }
+        let onScreen = keysOnScreen
+        print("Keys on the screen: \(onScreen)")
         for c in text {
-            keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(c))).firstMatch.tap()
+            if onScreen {
+                keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(c))).firstMatch.tap()
+            } else {
+                app.typeKey(String(c), modifierFlags: [])
+            }
         }
     }
     func pressReturn() {
-        let names = ["return", "done", "go", "next"]
-        app.keyboards.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray)).firstMatch.tap()
+        if keysOnScreen {
+            let names = ["return", "done", "go", "next"]
+            app.keyboards.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray)).firstMatch.tap()
+        } else {
+            app.typeKey(.return, modifierFlags: [])
+        }
         sleep(2)
     }
     func tapPasswordField(_ index: Int) {

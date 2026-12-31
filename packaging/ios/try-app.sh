@@ -18,9 +18,13 @@ fail() {
     cp "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$out" 2>/dev/null
     exit 1
 }
-defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false # show the keyboard on the screen
+# Show the keyboard on the screen. The Simulator app applies this, so it has to be open.
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$phone" "<dict><key>ConnectHardwareKeyboard</key><false/></dict>"
 xcrun simctl boot "$phone"
 xcrun simctl bootstatus "$phone" | tail -2
+xcrun simctl spawn "$phone" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$phone" && sleep 15
 xcrun simctl install "$phone" "$bundle" || fail "The app can't be installed"
 started=
 for try in 1 2 3; do # a simulator that has just started may still be busy
