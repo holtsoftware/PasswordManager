@@ -2,47 +2,62 @@
 # Starts the app in an iPhone simulator, and creates and reopens a vault in it. Usage: try-app.sh <.app folder> <output folder>
 set -u
 app=io.github.holtsoftware.passwordmanager
-bundle=$1
+here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
-bundle=$(cd "$bundle" && pwd) || exit 1
-[ -d "$bundle" ] || { echo "There is no app at '$bundle'"; exit 1; }
-xcrun lipo -info "$bundle/passwordmanager"
-phone=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
-xcrun simctl list devices available | grep -B3 -m1 "$phone"
+bundle=$(cd "$1" && pwd) || exit 1
+
+step() { echo "$(date +%T) $*"; }
+limit() { perl -e 'alarm shift; exec @ARGV or die "$!\n"' "$@"; } # stops a command after some seconds; macOS has no "timeout"
+sim() { limit 120 xcrun simctl "$@"; }
 fail() {
-    echo "$1"
-    xcrun simctl spawn "$phone" log show --last 5m --style compact \
-        --predicate 'eventMessage CONTAINS "passwordmanager" OR process == "passwordmanager"' > "$out/log.txt" 2>&1
-    tail -40 "$out/log.txt" | cut -c1-400
+    step "$1"
+    sim spawn "$phone" log show --last 10m --style compact --predicate 'process == "passwordmanager"' > "$out/log.txt" 2>&1
+    grep -iE 'error|fault|exception' "$out/log.txt" | tail -15 | cut -c1-300
     cp "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$out" 2>/dev/null
     exit 1
 }
-# Show the keyboard on the screen. The Simulator app applies this, so it has to be open.
-defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$phone" "<dict><key>ConnectHardwareKeyboard</key><false/></dict>"
-xcrun simctl boot "$phone"
-xcrun simctl bootstatus "$phone" | tail -2
-xcrun simctl spawn "$phone" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
-open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$phone" && sleep 15
-xcrun simctl install "$phone" "$bundle" || fail "The app can't be installed"
+
+xcrun lipo -info "$bundle/passwordmanager"
+phone=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
+xcrun simctl list devices available | grep -B3 -m1 "$phone"
+step "Starting the simulator"
+sim boot "$phone"
+limit 400 xcrun simctl bootstatus "$phone" | tail -1
+sim spawn "$phone" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+sim install "$phone" "$bundle" || fail "The app can't be installed"
+step "Starting the app"
 started=
 for try in 1 2 3; do # a simulator that has just started may still be busy
-    xcrun simctl launch --stdout="$out/out.txt" --stderr="$out/err.txt" "$phone" $app && { started=1; break; }
+    sim launch --stdout="$out/out.txt" --stderr="$out/err.txt" "$phone" $app && { started=1; break; }
     sleep 20
 done
 [ -n "$started" ] || fail "The app didn't start"
 sleep 30
-xcrun simctl io "$phone" screenshot "$out/start.png"
+sim io "$phone" screenshot "$out/start.png"
 head -40 "$out/err.txt"
-xcrun simctl spawn "$phone" launchctl list | grep $app || fail "The app isn't running anymore"
-xcrun simctl terminate "$phone" $app
+sim spawn "$phone" launchctl list | grep $app || fail "The app isn't running anymore"
+sim terminate "$phone" $app
 
-cd "$(dirname "$0")/walkthrough" || exit 1
+cd "$here/walkthrough" || exit 1
 xcodegen generate --quiet || exit 1
-if ! TEST_RUNNER_OUT="$out" xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough -destination "id=$phone" \
-    -parallel-testing-enabled NO > "$out/walkthrough.txt" 2>&1; then
-    grep -E "error:|failed|FAILED" "$out/walkthrough.txt" | head -20
-    fail "The walkthrough failed"
-fi
-grep -E "Test Case .*(passed|failed)" "$out/walkthrough.txt"
+walkthrough() { # name of this try
+    step "Walkthrough: $1"
+    mkdir -p "$out/$1"
+    TEST_RUNNER_OUT="$out/$1" limit 600 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
+        -destination "id=$phone" -parallel-testing-enabled NO > "$out/$1/output.txt" 2>&1
+    result=$?
+    grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/$1/output.txt" | cut -c1-300 | head -20
+    step "Finished with $result"
+    return $result
+}
+walkthrough first && exit 0
+# Perhaps for want of a keyboard on the screen. The Simulator app can turn that on, but takes a lot of the machine.
+sim uninstall "$phone" $app
+sim install "$phone" "$bundle"
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$phone" "<dict><key>ConnectHardwareKeyboard</key><false/></dict>"
+step "Opening the Simulator app"
+limit 60 open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$phone"
+sleep 20
+walkthrough second || fail "The walkthrough failed"
