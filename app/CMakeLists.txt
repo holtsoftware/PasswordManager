@@ -1,5 +1,3 @@
-find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
-
 # Everything but main(), so tests can use it too.
 qt_add_library(pmapp STATIC)
 qt_add_qml_module(pmapp

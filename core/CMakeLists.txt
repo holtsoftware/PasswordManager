@@ -1,4 +1,3 @@
-find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
 find_package(nlohmann_json 3.11 REQUIRED)
 
 # Internal code, shared by the library and the unit tests.

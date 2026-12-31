@@ -7,6 +7,8 @@ include(CTest)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF) # we don't use modules, and preparing them breaks the Android build
+set(CMAKE_CXX_MODULE_STD OFF)
 set(CMAKE_C_STANDARD 11)
 
 add_library(pm_warnings INTERFACE)
@@ -20,6 +22,7 @@ if(WIN32) # DLLs have to be next to the programs that use them
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 endif()
 
+find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
 add_subdirectory(core)
 if(PM_BUILD_APP)
     find_package(ECM 6.0 REQUIRED NO_MODULE)
