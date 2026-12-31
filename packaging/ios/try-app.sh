@@ -12,7 +12,7 @@ limit() { perl -e 'alarm shift; exec @ARGV or die "$!\n"' "$@"; } # stops a comm
 sim() { limit 120 xcrun simctl "$@"; }
 fail() {
     step "$1"
-    sim spawn "$phone" log show --last 10m --style compact \
+    sim spawn "$phone" log show --info --last 10m --style compact \
         --predicate 'process IN {"passwordmanager", "coreauthd", "biometrickitd", "securityd"} OR eventMessage CONTAINS "pearl"' > "$out/log.txt" 2>&1
     grep -iE 'error|fault|exception' "$out/log.txt" | tail -15 | cut -c1-300
     cp "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$out" 2>/dev/null

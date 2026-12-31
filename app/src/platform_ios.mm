@@ -126,8 +126,12 @@ private:
     static bool makeSecret()
     {
         // Gone if the enrolled faces or fingerprints change, or the passcode is turned off.
-        SecAccessControlRef access = SecAccessControlCreateWithFlags(nullptr, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-                                                                     kSecAccessControlBiometryCurrentSet, nullptr);
+#if TARGET_OS_SIMULATOR // has no passcode, so it can't keep items that need one
+        const CFStringRef accessible = kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+#else
+        const CFStringRef accessible = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly;
+#endif
+        SecAccessControlRef access = SecAccessControlCreateWithFlags(nullptr, accessible, kSecAccessControlBiometryCurrentSet, nullptr);
         QByteArray secret = randomBytes(32);
         if (!access || secret.isEmpty())
             return false;
@@ -147,7 +151,6 @@ private:
         NSMutableDictionary* query = item(u"unlock"_s);
         query[(__bridge id)kSecUseAuthenticationContext] = context;
         const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, nullptr);
-        qInfo("Keychain: looking for the key gave %d", int(status));
         return status != errSecItemNotFound;
     }
     static bool confirm(LAContext* context, NSString* why) // waits for the user, so never on the main thread
@@ -180,9 +183,10 @@ private:
         CFTypeRef found = nullptr;
         OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
         if (status == errSecItemNotFound) {
-            qInfo("Keychain: there is no key%s", create ? " yet" : ", though it seemed to be there");
-            if (!create)
+            if (!create) {
+                qWarning("Keychain: the key for Face ID or Touch ID can't be read anymore");
                 return randomBytes(32);
+            }
             if (!makeSecret())
                 return {};
             status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
