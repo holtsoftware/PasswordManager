@@ -139,7 +139,7 @@ TEST_CASE("C API: an entry's lists and fields are saved, and out-of-range indexe
     REQUIRE(pm_entry_save(again) == PM_OK);
     REQUIRE(pm_entry_load(d.vault, &id, e.out()) == PM_OK);
     REQUIRE(pm_entry_field_count(e) == 1);
-    pm_field_info info;
+    pm_field_info info{};
     REQUIRE(pm_entry_field_info(e, 0, &info) == PM_OK);
     CHECK((same(info.id, note) && text(info.kind) == "note" && !info.is_secret));
     CHECK(pm_entry_field_info(e, 1, &info) != PM_OK);
@@ -193,7 +193,7 @@ TEST_CASE("C API: passwords, keys and the vault's name can be changed")
     c.sync();
     Entry e;
     REQUIRE(pm_entry_load(c.vault, &id, e.out()) == PM_OK);
-    pm_field_info info;
+    pm_field_info info{};
     REQUIRE(pm_entry_field_info(e, 0, &info) == PM_OK);
     REQUIRE(pm_entry_get_field(e, &info.id, value.out()) == PM_OK);
     CHECK(text(value) == "secret");
@@ -347,7 +347,7 @@ TEST_CASE("C API: passkeys sync, belong to one site, and go when they are remove
     Entry e;
     REQUIRE(pm_entry_load(b.vault, &login, e.out()) == PM_OK);
     for (std::size_t i = pm_entry_field_count(e); i-- > 0;) {
-        pm_field_info info;
+        pm_field_info info{};
         REQUIRE(pm_entry_field_info(e, i, &info) == PM_OK);
         if (text(info.kind) == "passkey")
             REQUIRE(pm_entry_remove_field(e, &info.id) == PM_OK);
@@ -407,7 +407,7 @@ TEST_CASE("C API: importing goes through the whole path")
         {"title":"Shop","fields":[{"type":"username","value":"me"}]},
         {"title":"Old","trashed":1,"fields":[]}]})"), import.out()) == PM_OK);
     REQUIRE(pm_import_count(import) == 3);
-    pm_import_item item;
+    pm_import_item item{};
     REQUIRE(pm_import_get(import, 0, &item) == PM_OK);
     CHECK((text(item.title) == "Shop" && text(item.username) == "me" && !item.trashed && !item.likely_duplicate));
     REQUIRE(pm_import_get(import, 1, &item) == PM_OK);
