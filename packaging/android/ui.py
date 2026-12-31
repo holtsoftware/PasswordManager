@@ -22,11 +22,12 @@ while True:
         nodes = list(ET.fromstring(xml).iter("node"))
     except ET.ParseError:
         nodes = []
-    for node in nodes:
-        for text in (node.get("text"), node.get("content-desc")):
-            if text:
-                seen.add(text)
-            if text and wanted in text.lower():
+    texts = [(node, text) for node in nodes for text in (node.get("text"), node.get("content-desc")) if text]
+    seen.update(text for _, text in texts)
+    # Exactly this text if there is one: "Add" is a button, but also in "Choose Add to save...".
+    for exact in (True, False):
+        for node, text in texts:
+            if text.lower() == wanted if exact else wanted in text.lower():
                 x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
                 if x2 <= x1 or y2 <= y1 or not (0 <= (x1 + x2) // 2 < width and 0 <= (y1 + y2) // 2 < height):
                     continue  # hidden, or on a page that is out of view

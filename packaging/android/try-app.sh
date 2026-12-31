@@ -16,6 +16,7 @@ tap() { adb shell input tap "$1" "$2"; sleep 2; }
 type_in() { tap "$1" "$2"; adb shell input text "$3"; sleep 1; adb shell input keyevent BACK; sleep 2; } # Back closes the keyboard
 shot() { adb exec-out screencap -p > "$out/$1.png"; }
 out=$2
+ui="python3 $(dirname "$0")/ui.py"
 type_in 480 1070 only-a-test-password
 type_in 480 1330 only-a-test-password
 shot filled
@@ -32,16 +33,16 @@ type_in 480 820 only-a-test-password # needs the secret key back from the Keysto
 tap 540 1320 # without the keyboard, the page is lower
 sleep 12
 shot unlocked
-tap 470 2180 # Add
+$ui Add || failed=1
 sleep 3
 shot new-entry
 adb shell input text zebra
-tap 560 532
+tap 560 710 # Username
 adb shell input text eve
 adb shell input keyevent BACK # closes the keyboard; the app has already suggested a password
 sleep 2
 shot new-entry-filled
-tap 446 2190 # Save
+$ui Save || failed=1
 sleep 3
 shot saved
 adb shell settings put secure autofill_service $app/.VaultAutofillService
