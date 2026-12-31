@@ -33,6 +33,12 @@ target_link_libraries(pmapp
 if(WIN32)
     target_sources(pmapp PRIVATE src/platform_win.cpp)
     target_link_libraries(pmapp PRIVATE KF6::BreezeIcons crypt32 wtsapi32 runtimeobject)
+elseif(IOS)
+    enable_language(OBJCXX)
+    target_sources(pmapp PRIVATE src/platform_ios.mm)
+    set_source_files_properties(src/platform_ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(pmapp PRIVATE KF6::BreezeIcons "-framework LocalAuthentication" "-framework Security"
+        "-framework UIKit" "-framework UniformTypeIdentifiers")
 elseif(ANDROID)
     target_sources(pmapp PRIVATE src/platform_android.cpp)
     target_link_libraries(pmapp PRIVATE KF6::BreezeIcons)
@@ -71,6 +77,13 @@ if(ANDROID)
         QT_ANDROID_EXTRA_LIBS "$<TARGET_FILE:pmcore>;${PM_ANDROID_OPENSSL}/libcrypto_3.so;${PM_ANDROID_OPENSSL}/libssl_3.so"
         QT_QML_IMPORT_PATH "${CMAKE_CURRENT_BINARY_DIR};${PM_QML_IMPORT_PATH}")
     return() # nothing below is for Android
+endif()
+if(IOS)
+    set_target_properties(passwordmanager PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
+        QT_QML_IMPORT_PATH "${CMAKE_CURRENT_BINARY_DIR};${PM_QML_IMPORT_PATH}")
+    return() # Qt is linked in here, and its plugins are found by looking through our QML files
 endif()
 # Qt is linked dynamically, so there are no static plugins to find.
 set_target_properties(passwordmanager PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)

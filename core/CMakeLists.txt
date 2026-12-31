@@ -23,7 +23,12 @@ set_target_properties(pmcore_objects PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
 
-add_library(pmcore SHARED src/library.cpp src/capi.cpp)
+if(IOS) # apps there have to carry everything inside them
+    set(PM_LIBRARY_TYPE STATIC)
+else()
+    set(PM_LIBRARY_TYPE SHARED)
+endif()
+add_library(pmcore ${PM_LIBRARY_TYPE} src/library.cpp src/capi.cpp)
 target_include_directories(pmcore PUBLIC include)
 target_compile_definitions(pmcore PRIVATE
     PM_BUILDING_CORE

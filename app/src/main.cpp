@@ -25,7 +25,7 @@ int main(int argc, char* argv[])
     setUpAutofill(&controller);
     BrowserBridge bridge(&controller);
     BrowserBridge::setInstance(&bridge);
-#ifndef Q_OS_ANDROID
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
     if (!bridge.listen(BrowserBridge::defaultSocketPath()))
         qWarning("Browsers can't connect: is Password Manager already running?");
 #endif

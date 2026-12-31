@@ -5,6 +5,7 @@
 #include <QDataStream>
 #include <QDir>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -109,6 +110,11 @@ VaultController::VaultController(std::unique_ptr<SecretStore> store, std::unique
     connect(&idle_, &QTimer::timeout, this, &VaultController::lock);
     watchScreenLock(this, [this] { lock(); });
     QCoreApplication::instance()->installEventFilter(this);
+    // The user may have added a fingerprint in the system's settings in the meantime.
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive)
+            Q_EMIT systemUnlockChanged();
+    });
     // A new token arrives from whichever thread is syncing.
     const QPointer<VaultController> self(this);
     oneDrive_ = std::make_shared<OneDrive>(oneDriveSettings(), [self](const QString& token) {

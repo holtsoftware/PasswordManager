@@ -29,6 +29,7 @@ namespace {
 QMap<QString, QByteArray> wallet;
 bool walletWorks = true;
 bool approve = true;
+bool hasFinger = true;
 
 struct TestStore : SecretStore {
     void write(const QString& n, const QByteArray& v, std::function<void(QString)> done) override
@@ -43,7 +44,7 @@ struct TestStore : SecretStore {
     void remove(const QString& n) override { wallet.remove(n); }
 };
 struct TestAuth : SystemAuth {
-    bool available() override { return true; }
+    bool available() override { return hasFinger; }
     void authenticate(std::function<void(bool)> done) override { QTimer::singleShot(0, [done] { done(approve); }); }
 };
 // Like Windows Hello: signs with a key that stays in the device.
@@ -250,6 +251,22 @@ private Q_SLOTS:
         idle(*c);
         c->lock();
         QVERIFY(c->loginValues(id).isEmpty());
+    }
+
+    void fingerprintAddedLater()
+    {
+        hasFinger = false;
+        auto c = make();
+        QVERIFY(!c->systemUnlockSupported());
+        QSignalSpy changed(c.get(), &VaultController::systemUnlockChanged);
+        hasFinger = true; // in the system's settings, while the app is open
+        Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationInactive);
+        QCOMPARE(changed.size(), 0);
+        Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(c->systemUnlockSupported());
+        const QMetaObject* m = c->metaObject(); // so that pages notice
+        QVERIFY(m->property(m->indexOfProperty("systemUnlockSupported")).hasNotifySignal());
     }
 
     void sealing()

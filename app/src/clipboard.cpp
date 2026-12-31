@@ -26,6 +26,10 @@ static void clearClipboardOnAndroid()
 }
 #endif
 
+#ifdef Q_OS_IOS
+void copySecretOnIos(const QString& text); // in platform_ios.mm
+#endif
+
 static QByteArray hash(const QString& s) { return QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha256); }
 
 Clipboard::Clipboard(QObject* parent) : QObject(parent)
@@ -43,6 +47,8 @@ void Clipboard::copySecret(const QString& text)
     timer_.start();
 #ifdef Q_OS_ANDROID
     copySecretOnAndroid(text);
+#elif defined(Q_OS_IOS)
+    copySecretOnIos(text);
 #else
     auto* data = new QMimeData;
     data->setText(text);

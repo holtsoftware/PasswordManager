@@ -244,3 +244,60 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=arm64-ios-simulator
       - run: cmake --build build -- -k 0
       - run: packaging/ios/test-core.sh build
+  ios-app:
+    runs-on: macos-latest
+    env:
+      KF_VERSION: v6.24.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install ninja
+      - name: Install Qt for this machine
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          modules: qtshadertools
+          dir: ${{ github.workspace }}/qt-host
+          cache: true
+      - run: echo "QT_HOST=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - name: Install Qt for iOS
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          target: ios
+          modules: qtnetworkauth qtshadertools
+          dir: ${{ github.workspace }}/qt-ios
+          cache: true
+      - run: echo "QT_IOS=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v6
+        id: kf
+        with:
+          path: kf
+          key: kf-ios-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/ios/build-kf.sh') }}
+      - name: Build Kirigami
+        if: steps.kf.outputs.cache-hit != 'true'
+        run: packaging/ios/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"
+      - uses: actions/cache/save@v6
+        if: steps.kf.outputs.cache-hit != 'true'
+        with:
+          path: kf
+          key: ${{ steps.kf.outputs.cache-primary-key }}
+      - name: Install libraries
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$RUNNER_TEMP/vcpkg/vcpkg" install openssl:x64-ios nlohmann-json:x64-ios
+      - name: Build the app
+        run: |
+          libs="$RUNNER_TEMP/vcpkg/installed/x64-ios"
+          "$QT_IOS/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DQT_HOST_PATH="$QT_HOST" -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" -DQML_IMPORT_PATH="$PWD/kf/lib/qml" -DECM_DIR="$PWD/kf/share/ECM/cmake" \
+            "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
+          cmake --build build -- -k 0
+      - run: packaging/ios/try-app.sh "$(find build -name passwordmanager.app -type d | head -1)" ios-screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-simulator
+          path: ios-screenshots
+          if-no-files-found: ignore
