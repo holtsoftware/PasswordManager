@@ -178,7 +178,11 @@ jobs:
             -DECM_DIR="$PWD/kf/share/ECM/cmake" "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
           cmake --build build --target apk -- -k 0
           find build -name '*.apk'
-          cp "$(find build -name '*.apk' | head -1)" passwordmanager-x86_64.apk
+          # Android only installs signed apps. This key is made for each build and thrown away; releases need a real one.
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testing -alias test -keyalg RSA -keysize 2048 -dname CN=Test
+          "$tools/zipalign" -f -p 4 "$(find build -name '*.apk' | head -1)" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testing --out passwordmanager-x86_64.apk "$RUNNER_TEMP/aligned.apk"
       - name: Allow the emulator to use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
