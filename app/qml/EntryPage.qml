@@ -1,0 +1,293 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import io.github.holtsoftware.passwordmanager
+
+Kirigami.ScrollablePage {
+    id: page
+    required property EntryEditor editor
+    objectName: "entryPage"
+    title: editor.isNew ? qsTr("New login") : editor.title
+
+    function label(kind) {
+        switch (kind) {
+        case "password": return qsTr("Password");
+        case "note": return qsTr("Notes");
+        case "passkey": return qsTr("Passkey");
+        case "otp": return qsTr("2FA code");
+        case "recovery_codes": return qsTr("Recovery codes");
+        default: return kind;
+        }
+    }
+    function lines(text) { return text.split("\n").map(s => s.trim()).filter(s => s !== ""); }
+    function apply() {
+        // Read everything first: each change below reloads all of the form.
+        const title = titleField.text, usernames = lines(usernamesField.text), urls = lines(urlsField.text);
+        const tags = tagsField.text.split(",").map(s => s.trim()).filter(s => s !== "");
+        editor.title = title;
+        editor.usernames = usernames;
+        editor.urls = urls;
+        editor.tags = tags;
+    }
+    // A new entry counts as untouched until something is typed or its generated password is used.
+    property string generated: ""
+    property bool used: false
+    function hasUnsavedChanges() {
+        apply();
+        if (!editor.modified)
+            return false;
+        return !editor.isNew || used || editor.title !== "" || editor.usernames.length > 0 || editor.urls.length > 0 || editor.tags.length > 0
+            || editor.fields.length !== 1 || editor.value(editor.fields[0].fieldId) !== generated;
+    }
+    function save() {
+        apply();
+        if (!editor.save())
+            return false;
+        applicationWindow().showPassiveNotification(qsTr("Saved."));
+        return true;
+    }
+    Connections {
+        target: Vault
+        function onAboutToLock() {
+            // Locking can happen while nobody is here to ask. The version before is kept in the history.
+            if (!page.hasUnsavedChanges())
+                return;
+            if (page.editor.title === "")
+                page.editor.title = qsTr("Unsaved login");
+            page.editor.save();
+        }
+    }
+    onBackRequested: event => {
+        event.accepted = true;
+        applicationWindow().leave(() => pageStack.pop());
+    }
+    readonly property bool hasPassword: editor.fields.some(f => f.kind === "password")
+    Component.onCompleted: {
+        if (editor.isNew && !hasPassword) {
+            generated = Vault.generatePassword(20, true);
+            editor.addField("password", generated, true);
+        }
+        if (editor.isNew)
+            titleField.forceActiveFocus();
+    }
+
+    actions: [
+        Kirigami.Action {
+            icon.name: "document-save"
+            text: qsTr("Save")
+            shortcut: StandardKey.Save
+            onTriggered: page.save()
+        },
+        Kirigami.Action {
+            icon.name: "list-add"
+            text: qsTr("Add field")
+            Kirigami.Action { text: qsTr("2FA code…"); icon.name: "clock"; onTriggered: otpDialog.open() }
+            Kirigami.Action { text: qsTr("Notes"); icon.name: "note"; onTriggered: { page.apply(); page.editor.addField("note", "", false); } }
+            Kirigami.Action { text: qsTr("Recovery codes"); icon.name: "view-list-text"; onTriggered: { page.apply(); page.editor.addField("recovery_codes", "", true); } }
+            Kirigami.Action { text: qsTr("Password"); icon.name: "password-generate"; visible: !page.hasPassword; onTriggered: { page.apply(); page.editor.addField("password", "", true); } }
+        },
+        Kirigami.Action {
+            icon.name: "view-history"
+            text: qsTr("History…")
+            visible: page.editor.history.length > 0
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: historyDialog.open()
+        },
+        Kirigami.Action {
+            icon.name: "user-trash"
+            text: qsTr("Move to trash")
+            visible: !page.editor.isNew
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: { Vault.trashEntry(page.editor.entryId); pageStack.pop(); }
+        }
+    ]
+
+    Kirigami.PromptDialog {
+        id: otpDialog
+        title: qsTr("Add a 2FA code")
+        subtitle: qsTr("Paste the setup key or the otpauth:// link from the website.")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: {
+            page.apply();
+            if (!page.editor.addOtp(otpField.text))
+                applicationWindow().showPassiveNotification(qsTr("That isn't a valid setup key or link."));
+            otpField.text = "";
+        }
+        onRejected: otpField.text = ""
+        Controls.TextField { id: otpField; inputMethodHints: Qt.ImhSensitiveData }
+    }
+    Kirigami.Dialog {
+        id: historyDialog
+        title: qsTr("Older versions")
+        preferredWidth: Kirigami.Units.gridUnit * 20
+        ColumnLayout {
+            spacing: 0
+            Repeater {
+                model: page.editor.history
+                Controls.ItemDelegate {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    icon.name: "edit-undo"
+                    text: modelData.modified.toLocaleString(Qt.locale(), Locale.ShortFormat)
+                    onClicked: {
+                        page.editor.restoreHistory(modelData.index);
+                        historyDialog.close();
+                        applicationWindow().showPassiveNotification(qsTr("Older version loaded. Save to keep it."));
+                    }
+                }
+            }
+        }
+    }
+
+    Kirigami.FormLayout {
+        Controls.TextField {
+            id: titleField
+            objectName: "title"
+            Kirigami.FormData.label: qsTr("Title:")
+            Layout.fillWidth: true
+            text: page.editor.title
+        }
+        RowLayout {
+            Kirigami.FormData.label: qsTr("Username:")
+            Controls.TextArea {
+                id: usernamesField
+                objectName: "usernames"
+                Layout.fillWidth: true
+                text: page.editor.usernames.join("\n")
+                KeyNavigation.priority: KeyNavigation.BeforeItem
+                KeyNavigation.tab: urlsField
+            }
+            Controls.ToolButton {
+                icon.name: "edit-copy"
+                display: Controls.AbstractButton.IconOnly
+                text: qsTr("Copy username")
+                enabled: usernamesField.text !== ""
+                onClicked: Vault.copyText(page.lines(usernamesField.text)[0])
+            }
+        }
+        RowLayout {
+            Kirigami.FormData.label: qsTr("Website:")
+            Controls.TextArea {
+                id: urlsField
+                Layout.fillWidth: true
+                text: page.editor.urls.join("\n")
+                KeyNavigation.priority: KeyNavigation.BeforeItem
+                KeyNavigation.tab: tagsField
+            }
+            Controls.ToolButton {
+                icon.name: "internet-services"
+                display: Controls.AbstractButton.IconOnly
+                text: qsTr("Open website")
+                readonly property string first: page.lines(urlsField.text)[0] ?? ""
+                enabled: first !== "" && (!first.includes("://") || /^https?:\/\//i.test(first))
+                onClicked: Qt.openUrlExternally(first.includes("://") ? first : "https://" + first)
+            }
+        }
+        Controls.TextField {
+            id: tagsField
+            Kirigami.FormData.label: qsTr("Tags:")
+            Layout.fillWidth: true
+            placeholderText: qsTr("Separated by commas")
+            text: page.editor.tags.join(", ")
+        }
+
+        Repeater {
+            model: page.editor.fields
+            RowLayout {
+                id: field
+                required property var modelData
+                readonly property bool isPassword: modelData.kind === "password"
+                readonly property bool isOtp: modelData.kind === "otp"
+                readonly property bool isPasskey: modelData.kind === "passkey"
+                property bool revealed: !modelData.secret
+                property int version: 0 // goes up to show a value that wasn't typed here
+                function value() { return version >= 0 ? page.editor.value(modelData.fieldId) : ""; }
+                Connections {
+                    target: page.editor
+                    function onValueChanged(fieldId) { if (fieldId === field.modelData.fieldId) ++field.version; }
+                }
+                Kirigami.FormData.label: page.label(modelData.kind) + ":"
+                Layout.fillWidth: true
+
+                Controls.TextField {
+                    Layout.fillWidth: true
+                    objectName: "password"
+                    visible: field.isPassword
+                    readOnly: !field.revealed
+                    font.family: "monospace"
+                    // The real password only reaches the UI once it is revealed.
+                    text: !field.isPassword ? "" : field.revealed ? field.value() : "••••••••••••"
+                    inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                    onTextEdited: page.editor.setValue(field.modelData.fieldId, text)
+                }
+                Controls.TextArea {
+                    Layout.fillWidth: true
+                    visible: !field.isPassword && !field.isOtp && !field.isPasskey
+                    readOnly: !field.revealed
+                    text: field.isPassword || field.isOtp || field.isPasskey ? "" : field.revealed ? field.value() : "••••••••••••"
+                    wrapMode: TextEdit.Wrap
+                    onTextChanged: if (field.revealed && activeFocus) page.editor.setValue(field.modelData.fieldId, text)
+                }
+                Controls.Label {
+                    id: codeLabel
+                    property var code: ({})
+                    function update() { code = page.editor.otpCode(field.modelData.fieldId); }
+                    Layout.fillWidth: true
+                    visible: field.isOtp
+                    font.family: "monospace"
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.4
+                    text: code.code ? code.code.replace(/^(.{3})(.{3})$/, "$1 $2") + "  (" + code.secondsLeft + ")" : ""
+                    Timer {
+                        interval: 1000
+                        repeat: true
+                        triggeredOnStart: true
+                        running: field.isOtp && Vault.status === Vault.Unlocked
+                        onTriggered: codeLabel.update()
+                    }
+                }
+                Controls.ToolButton {
+                    visible: field.modelData.secret && !field.isOtp && !field.isPasskey
+                    icon.name: field.revealed ? "password-show-off" : "password-show-on"
+                    display: Controls.AbstractButton.IconOnly
+                    objectName: "reveal"
+                    text: field.revealed ? qsTr("Hide") : qsTr("Show")
+                    onClicked: field.revealed = !field.revealed
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    visible: field.isPasskey
+                    text: qsTr("Saved. Used by your browser to sign in.")
+                }
+                Controls.ToolButton {
+                    visible: !field.isPasskey
+                    icon.name: "edit-copy"
+                    display: Controls.AbstractButton.IconOnly
+                    text: qsTr("Copy")
+                    onClicked: {
+                        page.used = true;
+                        field.isOtp ? page.editor.copyOtp(field.modelData.fieldId) : page.editor.copyField(field.modelData.fieldId);
+                    }
+                }
+                Controls.ToolButton {
+                    visible: field.isPassword
+                    icon.name: "password-generate"
+                    display: Controls.AbstractButton.IconOnly
+                    objectName: "generate"
+                    text: qsTr("Generate a new password")
+                    onClicked: {
+                        page.apply();
+                        page.editor.setValue(field.modelData.fieldId, Vault.generatePassword(20, true));
+                    }
+                }
+                Controls.ToolButton {
+                    visible: !field.isPassword
+                    icon.name: "edit-delete-remove"
+                    display: Controls.AbstractButton.IconOnly
+                    text: qsTr("Remove this field")
+                    onClicked: { page.apply(); page.editor.removeField(field.modelData.fieldId); }
+                }
+            }
+        }
+    }
+}

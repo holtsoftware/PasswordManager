@@ -1,0 +1,674 @@
+#include "browserbridge.h"
+#include "clipboard.h"
+#include "vaultcontroller.h"
+
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMimeData>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QMap<QString, QByteArray> wallet;
+bool walletWorks = true;
+bool approve = true;
+
+struct TestStore : SecretStore {
+    void write(const QString& n, const QByteArray& v, std::function<void(QString)> done) override
+    {
+        if (walletWorks) wallet[n] = v;
+        QTimer::singleShot(0, [done] { done(walletWorks ? QString() : u"no wallet"_s); });
+    }
+    void read(const QString& n, std::function<void(QByteArray, QString)> done) override
+    {
+        QTimer::singleShot(0, [=] { done(wallet.value(n), wallet.contains(n) ? QString() : u"no key"_s); });
+    }
+};
+struct TestAuth : SystemAuth {
+    bool available() override { return true; }
+    void authenticate(std::function<void(bool)> done) override { QTimer::singleShot(0, [done] { done(approve); }); }
+};
+std::unique_ptr<VaultController> make() { return std::make_unique<VaultController>(std::make_unique<TestStore>(), std::make_unique<TestAuth>()); }
+
+const QString password = u"correct horse battery"_s;
+
+}
+
+class AppTest : public QObject {
+    Q_OBJECT
+    QTemporaryDir folder_;
+    QString key_;
+
+    static void idle(VaultController& c) { QTRY_VERIFY_WITH_TIMEOUT(!c.isBusy() && !c.isSyncing(), 20000); }
+    void shoot(QQuickWindow* w, const QString& name)
+    {
+        const QString dir = qEnvironmentVariable("PM_SCREENSHOTS");
+        QTest::qWait(700);
+        if (!dir.isEmpty())
+            QVERIFY(w->grabWindow().save(dir + u'/' + name + u".png"_s));
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName(u"pmtest"_s);
+        QCoreApplication::setApplicationName(u"pmtest-%1"_s.arg(QCoreApplication::applicationPid()));
+        QSettings().clear();
+    }
+    void cleanupTestCase()
+    {
+        QSettings().clear();
+        QFile::remove(QSettings().fileName());
+        QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).removeRecursively();
+        QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).removeRecursively();
+    }
+
+    void setupMistakes()
+    {
+        auto c = make();
+        QCOMPARE(c->status(), VaultController::Setup);
+        c->createVault(QUrl::fromLocalFile(folder_.path()), u"V"_s, u"short"_s);
+        QVERIFY(!c->error().isEmpty());
+        c->addExistingVault(QUrl::fromLocalFile(folder_.path()), password, u"PM1-nope"_s);
+        QVERIFY(c->error().contains(u"typing mistake"));
+        QCOMPARE(c->status(), VaultController::Setup);
+    }
+
+    void createEditAndLock()
+    {
+        auto c = make();
+        c->createVault(QUrl::fromLocalFile(folder_.path()), u"Home"_s, password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        key_ = c->recoveryKey();
+        QCOMPARE(key_.size(), 67);
+        QVERIFY(!c->saveRecoverySheet(QUrl::fromLocalFile(folder_.filePath(u"sheet.txt"_s)))); // not next to the vault
+        QTemporaryDir other;
+        QVERIFY(c->saveRecoverySheet(QUrl::fromLocalFile(other.filePath(u"sheet.txt"_s))));
+        c->closeRecoveryKey();
+        QVERIFY(c->recoveryKey().isEmpty());
+
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"GitHub"_s);
+        e->setUsernames({u"adam"_s, u" "_s});
+        e->addField(u"password"_s, u"first"_s, true);
+        QVERIFY(!e->addOtp(u"not valid!"_s));
+        QVERIFY(e->addOtp(u"GEZDGNBVGY3TQOJQ"_s));
+        QVERIFY(e->isModified());
+        QVERIFY(e->save());
+        QVERIFY(!e->isModified());
+        QCOMPARE(e->usernames(), QStringList{u"adam"_s});
+        QCOMPARE(c->entries()->rowCount(), 1);
+        const QString field = e->fields().at(0).toMap().value(u"fieldId"_s).toString();
+        QCOMPARE(e->value(field), u"first"_s);
+        QCOMPARE(e->otpCode(e->fields().at(1).toMap().value(u"fieldId"_s).toString()).value(u"code"_s).toString().size(), 6);
+        e->setValue(field, u"second"_s);
+        QVERIFY(e->save());
+        QCOMPARE(e->history().size(), 1);
+
+        e->copyField(field);
+        QCOMPARE(QGuiApplication::clipboard()->text(), u"second"_s);
+        QCOMPARE(QGuiApplication::clipboard()->mimeData()->data(u"x-kde-passwordManagerHint"_s), QByteArray("secret"));
+        c->setSearchText(u"gihtub"_s);
+        QCOMPARE(c->entries()->rowCount(), 1);
+        c->setSearchText(u"amazon"_s);
+        QCOMPARE(c->entries()->rowCount(), 0);
+        c->setSearchText({});
+
+        c->trashEntry(e->entryId());
+        QCOMPARE(c->entries()->rowCount(), 0);
+        QCOMPARE(c->trash()->rowCount(), 1);
+        c->restoreEntry(e->entryId());
+        QCOMPARE(c->entries()->rowCount(), 1);
+
+        c->lock();
+        QCOMPARE(c->status(), VaultController::Locked);
+        QCOMPARE(c->entries()->rowCount(), 0);
+        QVERIFY(QGuiApplication::clipboard()->text().isEmpty());
+        QVERIFY(e->value(field).isEmpty());
+        QVERIFY(!c->systemUnlockReady()); // off by default
+    }
+
+    void unlockAgain()
+    {
+        auto c = make();
+        QCOMPARE(c->status(), VaultController::Locked);
+        c->unlock(u"wrong password"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!c->error().isEmpty(), 20000);
+        QCOMPARE(c->status(), VaultController::Locked);
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QCOMPARE(c->name(), u"Home"_s);
+        QCOMPARE(c->entries()->rowCount(), 1);
+        idle(*c);
+        QVERIFY(c->error().isEmpty());
+        QVERIFY(c->warnings().isEmpty());
+    }
+
+    void systemUnlock()
+    {
+        auto c = make();
+        c->setSystemUnlockEnabled(true);
+        QVERIFY(!c->systemUnlockReady()); // the master password comes first after a start
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->lock();
+        QVERIFY(c->systemUnlockReady());
+        c->unlockWithSystem();
+        QTRY_COMPARE(c->status(), VaultController::Unlocked);
+        c->lock();
+        approve = false;
+        for (int i = 0; i < 5; ++i) {
+            QVERIFY(c->systemUnlockReady());
+            c->unlockWithSystem();
+            QTRY_VERIFY(!c->isBusy());
+            QCOMPARE(c->status(), VaultController::Locked);
+        }
+        QVERIFY(!c->systemUnlockReady()); // too many failures
+        approve = true;
+        c->setSystemUnlockEnabled(false);
+    }
+
+    void passwordAndSecretKey()
+    {
+        auto c = make();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->showRecoveryKey(u"wrong password"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!c->error().isEmpty(), 20000);
+        QVERIFY(c->recoveryKey().isEmpty());
+        c->showRecoveryKey(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->recoveryKey(), key_, 20000);
+        c->closeRecoveryKey();
+        QSignalSpy changed(c.get(), &VaultController::passwordChanged);
+        c->changePassword(password, password + u"2"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 20000);
+        c->changePassword(password + u"2"_s, password);
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 2, 20000);
+        idle(*c);
+        c->sync();
+        idle(*c);
+        c->showRecoveryKey(password);
+        c->lock(); // such as from the screen locking, while the above is still running
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Locked, 20000);
+        QVERIFY(c->recoveryKey().isEmpty());
+    }
+
+    void secondDevice()
+    {
+        QSettings().clear(); // as if on another computer
+        wallet.clear();
+        auto c = make();
+        QCOMPARE(c->status(), VaultController::Setup);
+        c->addExistingVault(QUrl::fromLocalFile(folder_.path()), u"wrong password"_s, key_);
+        QTRY_VERIFY_WITH_TIMEOUT(!c->isBusy() && !c->error().isEmpty(), 20000);
+        QCOMPARE(c->status(), VaultController::Setup);
+        c->addExistingVault(QUrl::fromLocalFile(folder_.path()), password, key_.toLower());
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(c->entries()->rowCount(), 1, 20000);
+        QVERIFY(c->recoveryKey().isEmpty());
+    }
+
+    void importEnpass()
+    {
+        auto c = make();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QTemporaryDir dir;
+        const QUrl url = QUrl::fromLocalFile(dir.filePath(u"export.json"_s));
+        const auto put = [&](const QByteArray& json) {
+            QFile f(url.toLocalFile());
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(json);
+        };
+        QSignalSpy ready(c.get(), &VaultController::importReady), done(c.get(), &VaultController::importDone);
+        put("not json");
+        c->readImport(url);
+        QVERIFY(c->error().contains(u"Enpass"));
+        put(R"({"items":[{"title":"Shop","fields":[{"type":"username","value":"me"},{"type":"password","value":"pw"}]},
+                         {"title":"Old","trashed":1,"fields":[]}]})");
+        c->readImport(url);
+        QCOMPARE(ready.count(), 1);
+        QCOMPARE(ready.first().first().toMap().value(u"trashed"_s).toInt(), 1);
+        const int before = c->entries()->rowCount();
+        c->runImport(false, false);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 20000);
+        QCOMPARE(c->entries()->rowCount(), before + 1);
+        c->readImport(url); // a second time: recognized
+        QCOMPARE(ready.last().first().toMap().value(u"duplicates"_s).toInt(), 1);
+        c->runImport(false, false);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 2, 20000);
+        QCOMPARE(c->entries()->rowCount(), before + 1);
+        QVERIFY(c->deleteImportFile());
+        QVERIFY(!QFile::exists(url.toLocalFile()));
+        for (int i = c->entries()->rowCount() - 1; i >= 0; --i)
+            if (c->entries()->index(i).data(EntryModel::TitleRole) == u"Shop"_s)
+                c->trashEntry(c->entries()->index(i).data(EntryModel::IdRole).toString());
+        idle(*c);
+    }
+
+    void browser()
+    {
+        auto c = make();
+        BrowserBridge bridge(c.get());
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"socket"_s);
+        QVERIFY(bridge.listen(path));
+        BrowserBridge second(c.get());
+        QVERIFY(!second.listen(path)); // never takes over from a running app
+        QLocalSocket socket;
+        socket.connectToServer(path);
+        QVERIFY(socket.waitForConnected());
+        QByteArray data;
+        int id = 0;
+        const auto send = [&](QJsonObject m) {
+            m[u"id"_s] = ++id;
+            const QByteArray json = QJsonDocument(m).toJson();
+            const auto size = static_cast<quint32>(json.size());
+            socket.write(reinterpret_cast<const char*>(&size), 4);
+            socket.write(json);
+            socket.flush();
+        };
+        const auto receive = [&] {
+            quint32 size = 0;
+            for (int i = 0; i < 2000; ++i) {
+                QTest::qWait(5);
+                data += socket.readAll();
+                if (data.size() >= 4) std::memcpy(&size, data.constData(), 4);
+                if (size > 0 && data.size() >= 4 + static_cast<qsizetype>(size)) break;
+            }
+            const QJsonObject o = QJsonDocument::fromJson(data.mid(4, size)).object();
+            data.remove(0, 4 + static_cast<qsizetype>(size));
+            return o;
+        };
+        const auto kind = [&] { return bridge.question().value(u"kind"_s).toString(); };
+        const QString site = u"https://shop.example"_s;
+        const QJsonObject logins{{u"action"_s, u"logins"_s}, {u"origin"_s, site}};
+        send(logins);
+        QCOMPARE(receive()[u"error"_s].toString(), u"locked"_s);
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"Shop"_s); e->setUsernames({u"me"_s}); e->setUrls({site}); e->addField(u"password"_s, u"pw"_s, true);
+        QVERIFY(e->save());
+
+        send(logins);
+        QTRY_COMPARE(kind(), u"connect"_s);
+        bridge.deny();
+        QCOMPARE(receive()[u"error"_s].toString(), u"denied"_s);
+        send(logins);
+        QTRY_COMPARE(kind(), u"connect"_s);
+        bridge.allow();
+        QCOMPARE(receive()[u"logins"_s].toArray().size(), 1);
+        send({{u"action"_s, u"fill"_s}, {u"origin"_s, site}, {u"entry"_s, e->entryId()}});
+        QCOMPARE(receive()[u"password"_s].toString(), u"pw"_s);
+        send({{u"action"_s, u"fill"_s}, {u"origin"_s, u"https://evil.example"_s}, {u"entry"_s, e->entryId()}});
+        QVERIFY(!receive().contains(u"password"_s));
+
+        QJsonObject create{{u"action"_s, u"passkeyCreate"_s}, {u"origin"_s, site}, {u"rpId"_s, u"shop.example"_s}, {u"challenge"_s, u"AAEC"_s},
+                           {u"userId"_s, u"BQ"_s}, {u"userName"_s, u"me"_s}, {u"algorithms"_s, QJsonArray{-257}}, {u"userVerification"_s, u"required"_s}};
+        send(create);
+        QCOMPARE(receive()[u"error"_s].toString(), u"fallback"_s); // an algorithm we don't have
+        create[u"algorithms"_s] = QJsonArray{-257, -7};
+        send(create);
+        QTRY_COMPARE(kind(), u"create"_s);
+        QCOMPARE(bridge.question().value(u"verify"_s).toString(), u"password"_s);
+        bridge.allow(e->entryId(), u"wrong"_s);
+        QCOMPARE(receive()[u"error"_s].toString(), u"denied"_s);
+        send(create);
+        QTRY_COMPARE(kind(), u"create"_s);
+        bridge.allow(e->entryId(), password);
+        const QJsonObject made = receive();
+        QVERIFY(!made[u"attestationObject"_s].toString().isEmpty());
+        QJsonObject get{{u"action"_s, u"passkeyGet"_s}, {u"origin"_s, site}, {u"rpId"_s, u"shop.example"_s}, {u"challenge"_s, u"AAEC"_s},
+                        {u"credentials"_s, QJsonArray{made[u"credentialId"_s]}}, {u"userVerification"_s, u"discouraged"_s}};
+        send(get);
+        QTRY_COMPARE(kind(), u"get"_s);
+        bridge.allow(bridge.question().value(u"entries"_s).toList().first().toMap().value(u"entry"_s).toString());
+        const QJsonObject login = receive();
+        QVERIFY(!login[u"signature"_s].toString().isEmpty());
+        QCOMPARE(login[u"userId"_s].toString(), u"BQ"_s);
+        create[u"credentials"_s] = QJsonArray{made[u"credentialId"_s]};
+        send(create);
+        QCOMPARE(receive()[u"error"_s].toString(), u"exists"_s);
+        create[u"credentials"_s] = QJsonArray{};
+        create[u"origin"_s] = u"https://shop.co.uk"_s;
+        create[u"rpId"_s] = u"co.uk"_s; // shared by many owners
+        send(create);
+        QCOMPARE(receive()[u"error"_s].toString(), u"fallback"_s);
+
+        c->trashEntry(e->entryId());
+        c->lock(); // ends the permission too
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        send(logins);
+        QTRY_COMPARE(kind(), u"connect"_s);
+        idle(*c);
+    }
+
+    void editHistoryAndTrash()
+    {
+        auto c = make();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        const int before = c->entries()->rowCount();
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        QVERIFY(e->isNew() && !e->isModified());
+        e->setTitle(u"First"_s);
+        QVERIFY(e->isModified());
+        e->setTags({u"work"_s});
+        e->addField(u"password"_s, u"old"_s, true);
+        e->addField(u"note"_s, u"text"_s, false);
+        QVERIFY(!e->addOtp(u"not a key!"_s));
+        QVERIFY(e->save());
+        QVERIFY(!e->isNew() && !e->isModified());
+        const QString id = e->entryId();
+        const auto field = [&](int i) { return e->fields().at(i).toMap().value(u"fieldId"_s).toString(); };
+        const auto note = field(1);
+        e->setTitle(u"Second"_s);
+        e->setValue(field(0), u"new"_s);
+        e->removeField(note);
+        QVERIFY(e->save());
+
+        e.reset(c->openEntry(id));
+        QVERIFY(e);
+        QCOMPARE(e->title(), u"Second"_s);
+        QCOMPARE(e->tags(), QStringList{u"work"_s});
+        QCOMPARE(e->fields().size(), 1);
+        QCOMPARE(e->value(field(0)), u"new"_s);
+        QCOMPARE(e->history().size(), 1);
+        e->restoreHistory(0);
+        QCOMPARE(e->title(), u"First"_s);
+        QCOMPARE(e->value(field(0)), u"old"_s);
+        QCOMPARE(e->fields().size(), 2);
+        QVERIFY(e->save());
+        QCOMPARE(c->entries()->rowCount(), before + 1);
+
+        c->trashEntry(id);
+        QCOMPARE(c->entries()->rowCount(), before);
+        c->restoreEntry(id);
+        QCOMPARE(c->entries()->rowCount(), before + 1);
+        c->trashEntry(id);
+        c->emptyTrash();
+        c->restoreEntry(id); // too late
+        QCOMPARE(c->entries()->rowCount(), before);
+        c->clearError();
+        QVERIFY(c->error().isEmpty());
+        QVERIFY(!c->openEntry(u"00000000000000000000000000000000"_s));
+        idle(*c);
+    }
+
+    void clipboard()
+    {
+        auto* board = QGuiApplication::clipboard();
+        {
+            Clipboard c;
+            c.copySecret(u"hunter2"_s);
+            QCOMPARE(board->text(), u"hunter2"_s);
+            // Asks KDE's clipboard history not to keep it.
+            QCOMPARE(board->mimeData()->data(u"x-kde-passwordManagerHint"_s), QByteArray("secret"));
+            c.clearSecret();
+            QVERIFY(board->text().isEmpty());
+            c.copySecret(u"hunter2"_s);
+            board->setText(u"something else"_s);
+            c.clearSecret(); // the user copied something since: leave it
+            QCOMPARE(board->text(), u"something else"_s);
+            c.copy(u"adam"_s);
+            c.clearSecret();
+            QCOMPARE(board->text(), u"adam"_s);
+            c.copySecret(u"hunter2"_s);
+        }
+        QVERIFY(board->text() != u"hunter2"_s); // not left behind when the app closes
+    }
+
+    void generators()
+    {
+        auto c = make();
+        const QString plain = c->generatePassword(24, false);
+        QCOMPARE(plain.size(), 24);
+        QVERIFY(std::all_of(plain.begin(), plain.end(), [](QChar x) { return x.isLetterOrNumber(); }));
+        QCOMPARE(c->generatePassword(40, true).size(), 40);
+        QVERIFY(c->generatePassword(24, true) != c->generatePassword(24, true));
+        QVERIFY(!c->generatePassphrase(6).isEmpty());
+    }
+
+    // Requests that a broken or hostile program could send.
+    void browserMisuse()
+    {
+        auto c = make();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        BrowserBridge bridge(c.get());
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"socket"_s);
+        QVERIFY(bridge.listen(path));
+        const auto info = QFile::permissions(path);
+        QVERIFY(!(info & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther)));
+        const auto send = [](QLocalSocket& s, QByteArray json) {
+            json.replace('\'', '"');
+            const auto size = static_cast<quint32>(json.size());
+            s.write(reinterpret_cast<const char*>(&size), 4);
+            s.write(json);
+            s.flush();
+        };
+        const auto error = [](QLocalSocket& s) {
+            QByteArray data;
+            for (int i = 0; i < 1000 && data.size() < 5; ++i) { QTest::qWait(5); data += s.readAll(); }
+            return QJsonDocument::fromJson(data.mid(4)).object()[u"error"_s].toString();
+        };
+        const QByteArray logins = "{'id':1,'action':'logins','origin':'https://a.example'}";
+        QLocalSocket one, two;
+        one.connectToServer(path);
+        two.connectToServer(path);
+        QVERIFY(one.waitForConnected() && two.waitForConnected());
+
+        send(one, logins);
+        QTRY_VERIFY(!bridge.question().isEmpty());
+        send(two, logins); // only one question at a time, and it can't replace the first
+        QCOMPARE(error(two), u"denied"_s);
+        QVERIFY(!bridge.question().isEmpty());
+        one.disconnectFromServer(); // gone while the question is open
+        QTRY_VERIFY(bridge.question().isEmpty());
+        bridge.allow(); // a late click must not allow anyone else
+        send(two, logins);
+        QTRY_COMPARE(bridge.question().value(u"kind"_s).toString(), u"connect"_s);
+        bridge.allow();
+        QCOMPARE(error(two), QString());
+
+        send(two, "{'id':2,'action':'nonsense'}");
+        QCOMPARE(error(two), u"unknown"_s);
+        send(two, "{'id':3,'action':'passkeyGet','origin':'https://a.example','rpId':'a.example','challenge':'!!'}");
+        QCOMPARE(error(two), u"fallback"_s);
+        send(two, "{'id':4,'action':'passkeyGet','origin':'https://a.example','rpId':'b.example','challenge':'AAEC'}");
+        QCOMPARE(error(two), u"fallback"_s);
+
+        send(two, logins); // allowed until now, but not after locking
+        QCOMPARE(error(two), QString());
+        c->lock();
+        send(two, logins);
+        QCOMPARE(error(two), u"locked"_s);
+        two.write("\xff\xff\xff\x7f", 4); // claims to be 2 GB
+        two.flush();
+        QTRY_COMPARE(two.state(), QLocalSocket::UnconnectedState);
+    }
+
+    // Types into the real page, as a user would.
+    void typing()
+    {
+        auto c = make();
+        VaultController::setInstance(c.get());
+        BrowserBridge bridge(c.get());
+        BrowserBridge::setInstance(&bridge);
+        QQmlApplicationEngine engine;
+        engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
+        auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+        QVERIFY(w);
+        w->requestActivate();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"Typing"_s);
+        e->setUsernames({u"before"_s});
+        e->addField(u"password"_s, u"old"_s, true);
+        QVERIFY(e->save());
+        const QString id = e->entryId();
+        const auto open = [&] {
+            auto* list = w->findChild<QQuickItem*>(u"entryList"_s);
+            for (int i = 0; list && i < c->entries()->rowCount(); ++i)
+                if (c->entries()->index(i).data(EntryModel::IdRole) == id)
+                    QMetaObject::invokeMethod(list, "openRow", Q_ARG(QVariant, i));
+        };
+        const auto item = [&](const char* name) -> QQuickItem* {
+            // Only what is on screen: replaced pages can linger for a moment.
+            std::function<QQuickItem*(QQuickItem*)> find = [&](QQuickItem* i) -> QQuickItem* {
+                if (i->objectName() == QLatin1StringView(name) && i->isVisible()) return i;
+                for (auto* child : i->childItems())
+                    if (auto* found = find(child)) return found;
+                return nullptr;
+            };
+            return find(w->contentItem());
+        };
+        const auto type = [&](const char* name, const QString& text) {
+            QTRY_VERIFY(item(name));
+            item(name)->forceActiveFocus();
+            QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+            for (const QChar ch : text)
+                QTest::keyClick(w, ch.toLatin1());
+        };
+        QTRY_VERIFY(w->findChild<QQuickItem*>(u"entryList"_s));
+        open();
+        QTRY_VERIFY(item("reveal"));
+        QMetaObject::invokeMethod(item("reveal"), "clicked");
+        QTRY_COMPARE(item("password")->property("text").toString(), u"old"_s);
+        QMetaObject::invokeMethod(item("generate"), "clicked");
+        QTRY_COMPARE(item("password")->property("text").toString().size(), 20); // shown right away
+        type("title", u"Changed"_s);
+        type("password", u"newpass"_s);
+        QCOMPARE(item("password")->property("text").toString(), u"newpass"_s);
+        QCOMPARE(item("title")->property("text").toString(), u"Changed"_s);
+        type("usernames", u"after"_s);
+        QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier);
+        const auto saved = [&] {
+            const std::unique_ptr<EntryEditor> s(c->openEntry(id));
+            return QStringList{s->title(), s->usernames().join(u','), s->value(s->fields().at(0).toMap().value(u"fieldId"_s).toString())};
+        };
+        QTRY_COMPARE(saved(), (QStringList{u"Changed"_s, u"after"_s, u"newpass"_s}));
+
+        // Leaving with unsaved changes asks first.
+        auto* dialog = w->findChild<QObject*>(u"unsavedDialog"_s);
+        QVERIFY(dialog);
+        const auto asking = [&] { return dialog->property("visible").toBool(); };
+        open(); // nothing changed: no question
+        QVERIFY(!asking());
+        type("title", u"Discarded"_s);
+        open();
+        QTRY_VERIFY(asking());
+        QCOMPARE(item("title")->property("text").toString(), u"Discarded"_s); // still there
+        QMetaObject::invokeMethod(dialog, "finish");
+        QTRY_VERIFY(!asking());
+        QTRY_COMPARE(item("title")->property("text").toString(), u"Changed"_s);
+        type("title", u"Asked"_s);
+        w->close();
+        QTRY_VERIFY(asking());
+        QVERIFY(w->isVisible());
+        QMetaObject::invokeMethod(dialog, "save");
+        QTRY_VERIFY(!w->isVisible());
+        QCOMPARE(saved().at(0), u"Asked"_s);
+        w->show();
+
+        // Locking can't ask, so it saves.
+        type("title", u"Locked"_s);
+        c->lock();
+        QCOMPARE(c->status(), VaultController::Locked);
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QCOMPARE(saved(), (QStringList{u"Locked"_s, u"after"_s, u"newpass"_s}));
+        // An untouched new entry isn't worth keeping.
+        const int count = c->entries()->rowCount();
+        QTRY_VERIFY(w->findChild<QQuickItem*>(u"entryList"_s));
+        QMetaObject::invokeMethod(w->findChild<QQuickItem*>(u"entryList"_s), "openNew");
+        QTRY_VERIFY(item("title"));
+        c->lock();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QCOMPARE(c->entries()->rowCount(), count);
+        c->trashEntry(id);
+        idle(*c);
+    }
+
+    void pagesLoad()
+    {
+        auto c = make();
+        VaultController::setInstance(c.get());
+        BrowserBridge bridge(c.get());
+        BrowserBridge::setInstance(&bridge);
+        QStringList messages;
+        static QStringList* sink = nullptr;
+        sink = &messages;
+        const auto previous = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext& ctx, const QString& m) {
+            if (t != QtDebugMsg && t != QtInfoMsg && QString::fromUtf8(ctx.file).contains(u"holtsoftware")
+                && !m.contains(u"not placed in the graphics scene")) *sink // from how Kirigami creates pages
+                << m;
+            fprintf(stderr, "%s\n", qPrintable(m));
+        });
+        {
+            QQmlApplicationEngine engine;
+            engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
+            QCOMPARE(engine.rootObjects().size(), 1);
+            auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            shoot(w, u"unlock"_s);
+            c->unlock(password);
+            QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+            for (const auto& t : {u"Amazon"_s, u"Bank"_s, u"Email"_s}) {
+                std::unique_ptr<EntryEditor> e(c->newEntry());
+                e->setTitle(t);
+                e->setUsernames({t.toLower() + u"@example.com"_s});
+                QVERIFY(e->save());
+            }
+            shoot(w, u"entries"_s);
+            auto* list = w->findChild<QQuickItem*>(u"entryList"_s);
+            QVERIFY(list);
+            QVERIFY(QMetaObject::invokeMethod(list, "openRow", Q_ARG(QVariant, 3)));
+            shoot(w, u"entry"_s);
+            c->showRecoveryKey(password);
+            QTRY_VERIFY_WITH_TIMEOUT(!c->recoveryKey().isEmpty(), 20000);
+            shoot(w, u"recovery"_s);
+            c->closeRecoveryKey();
+            QSettings().clear();
+        }
+        {
+            auto fresh = make();
+            VaultController::setInstance(fresh.get());
+            BrowserBridge freshBridge(fresh.get());
+            BrowserBridge::setInstance(&freshBridge);
+            QQmlApplicationEngine engine;
+            engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
+            QCOMPARE(engine.rootObjects().size(), 1);
+            shoot(qobject_cast<QQuickWindow*>(engine.rootObjects().first()), u"setup"_s);
+        }
+        qInstallMessageHandler(previous);
+        QVERIFY2(messages.isEmpty(), qPrintable(messages.join(u'\n')));
+    }
+};
+
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    QQuickStyle::setStyle(u"org.kde.desktop"_s);
+    AppTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "app_test.moc"

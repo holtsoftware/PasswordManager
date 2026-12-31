@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Password Manager",
+  "version": "0.1.0",
+  "description": "Fills in logins and passkeys from the Password Manager app.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8oKxQnJiRGPtHQctw0kJkk3WGgD0+haU58Y7OxLzWxlCeCfFqERRvx0iBWBW5Ayx4FyH3tA9fh+sqDQL7w0AgCeb4QQF+BL2h0JEvtek9YcPyp8+3M9kdzhSPmm84q6eTYtC1jtHS8XOqasq7IuAx5vOIKfUR6CmEesGcT5I3DElBYo36mesr19fhkMgj6EtjF/kJrer+ueMyblSqBzXJrsLEdzJfr7UzSWRe14UOsk1NnfjjXtxqSjVtiMMSuML7PTT/q1dEA39eMndnSgNzH0TSS0llUrRW5H228wLktCH2TdCmOBabgsam4yJpT2OyW7a9IdbCC9WUOagqEGgtQIDAQAB",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": { "gecko": { "id": "passwordmanager@holtsoftware.github.io", "strict_min_version": "128.0" } },
+  "permissions": ["activeTab", "nativeMessaging", "scripting"],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "action": { "default_title": "Password Manager", "default_popup": "popup.html" },
+  "commands": { "_execute_action": { "suggested_key": { "default": "Ctrl+Shift+L" } } },
+  "content_scripts": [
+    { "matches": ["https://*/*", "http://localhost/*"], "js": ["relay.js"], "run_at": "document_start" },
+    { "matches": ["https://*/*", "http://localhost/*"], "js": ["webauthn.js"], "run_at": "document_start", "world": "MAIN" }
+  ]
+}

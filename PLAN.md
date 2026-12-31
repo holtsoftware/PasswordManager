@@ -22,9 +22,7 @@ A password manager for Linux (KDE Plasma first), Windows, Android and iOS.
   - Newer releases (3.6 to 4.1) add nothing this app needs. Use only non-deprecated `EVP` APIs, so
     moving to 4.x later stays easy.
 
-## Proposed
-
-Not final yet.
+## Design
 
 ### App
 
@@ -164,11 +162,13 @@ The entry inside the encrypted CBOR:
 ```
 type, modified time (UTC, milliseconds), modified by (device ID),
 state (active, deleted or erased)
-title, usernames, URLs                                         readable once unlocked, for searching
+title, usernames, URLs, tags, sites with passkeys              readable once unlocked, for searching
 fields    password, notes, passkeys, 2FA codes...              layer 2, AES-256-GCM
 history   older versions of the entry                          layer 2, AES-256-GCM
 ```
 
+- The core has its own small, strict CBOR reader and writer, so decrypted passwords stay in memory that is
+  wiped.
 - Entry and device IDs are random, so file names reveal nothing about their contents.
 - Storage can still see roughly how many entries there are and when each one changes. Pad entries to
   fixed size steps, so file sizes reveal less.
@@ -291,8 +291,31 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
 
 - ES256 (P-256) first, as it is the most widely accepted by websites.
 - Store an algorithm ID with each passkey, so ML-DSA can be added as websites adopt it.
-- Linux: needs a browser extension that talks to the app.
+- Linux: a browser extension talks to the app through a small native messaging host and a local socket that
+  only the user's own account can open.
+  - The extension takes the site from the browser, never from the page. The app checks it again, and refuses
+    domains that many owners share, such as `co.uk`.
+  - The app asks before a browser gets any access, until the vault locks, and again for every passkey.
+  - Only tell a site that the user was verified after checking the fingerprint or master password.
+  - If the vault is locked or has no matching passkey, the browser's own passkeys are used.
+  - Not supported: passkey suggestions inside text fields, and pages inside frames.
 - Windows, Android and iOS: use the system passkey provider APIs where the OS version supports them.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| 1. Skeleton | Built. The CI builds haven't run yet |
+| 2. Core library | Built and tested on Linux |
+| 3. Basic UI | Built. Not yet tried with real KWallet and polkit. No QR code scanning |
+| 4. Enpass import | Built. The format hasn't been checked against a real export |
+| 5. Windows | Not started, apart from a CI build of the core |
+| 6. OneDrive | Built. Tested only against a fake server. Needs a Microsoft client ID |
+| 7. Android | Not started |
+| 8. Passkeys and extension | Built for Linux, tested in Edge on a local page. Not tried in Firefox or on real sites |
+| 9. iOS | Not started |
+
+Before a first release, the encryption code needs a review by someone independent.
 
 ## Milestones
 
@@ -313,5 +336,5 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
 - Which storage backends come after OneDrive?
 - How do we package the Linux app? The polkit policy file suits a `.deb`, but Flatpak and AppImage can't
   normally install one.
-- Do we support attachments, and folders or tags? Enpass has them, so this affects what we can import.
+- Do we support attachments? Tags are supported, but attachments are only listed as not imported.
 - What are the minimum Windows, Android and iOS versions?

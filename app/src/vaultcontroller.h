@@ -1,0 +1,157 @@
+#pragma once
+#include "clipboard.h"
+#include "entryeditor.h"
+#include "entrymodel.h"
+#include "onedrive.h"
+#include "platform.h"
+#include "pm.h"
+
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QObject>
+#include <QQmlEngine>
+#include <QTimer>
+#include <QUrl>
+
+// Connects the UI to the core library. Slow work runs in the background, everything else on the UI thread.
+class VaultController : public QObject {
+    Q_OBJECT
+    QML_NAMED_ELEMENT(Vault)
+    QML_SINGLETON
+    Q_PROPERTY(Status status READ status NOTIFY statusChanged)
+    Q_PROPERTY(bool busy READ isBusy NOTIFY busyChanged)
+    Q_PROPERTY(bool syncing READ isSyncing NOTIFY syncingChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(QStringList warnings READ warnings NOTIFY warningsChanged)
+    Q_PROPERTY(QString name READ name NOTIFY statusChanged)
+    Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged) // empty unless being shown
+    Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    Q_PROPERTY(EntryModel* entries READ entries CONSTANT)
+    Q_PROPERTY(EntryModel* trash READ trash CONSTANT)
+    Q_PROPERTY(bool oneDriveSupported READ oneDriveSupported CONSTANT)
+    Q_PROPERTY(bool oneDriveReady READ oneDriveReady NOTIFY oneDriveChanged) // signed in
+    Q_PROPERTY(bool oneDriveSignInNeeded READ oneDriveSignInNeeded NOTIFY oneDriveChanged) // for the current vault
+    Q_PROPERTY(bool systemUnlockSupported READ systemUnlockSupported CONSTANT)
+    Q_PROPERTY(bool systemUnlockEnabled READ systemUnlockEnabled WRITE setSystemUnlockEnabled NOTIFY systemUnlockChanged)
+    Q_PROPERTY(bool systemUnlockReady READ systemUnlockReady NOTIFY systemUnlockChanged) // can be used right now
+public:
+    enum Status { Setup, Locked, Unlocked };
+    Q_ENUM(Status)
+
+    VaultController(std::unique_ptr<SecretStore> store, std::unique_ptr<SystemAuth> auth, QObject* parent = nullptr);
+    ~VaultController() override;
+    static void setInstance(VaultController* c) { instance_ = c; }
+    static VaultController* create(QQmlEngine*, QJSEngine*);
+
+    Status status() const { return status_; }
+    bool isBusy() const { return busy_; }
+    bool isSyncing() const { return syncing_; }
+    QString error() const { return error_; }
+    QStringList warnings() const { return warnings_; }
+    QString name() const { return name_; }
+    QString recoveryKey() const { return recoveryKey_; }
+    QString searchText() const { return searchText_; }
+    void setSearchText(const QString& text);
+    EntryModel* entries() { return &entries_; }
+    EntryModel* trash() { return &trash_; }
+    bool oneDriveSupported() const;
+    bool oneDriveReady() const { return oneDriveReady_; }
+    bool oneDriveSignInNeeded() const { return usesOneDrive() && oneDrive_->signInNeeded(); }
+    bool systemUnlockSupported() const { return auth_->available(); }
+    bool systemUnlockEnabled() const;
+    void setSystemUnlockEnabled(bool enabled);
+    bool systemUnlockReady() const;
+
+    // The folder is a local one, or "onedrive:" after signing in.
+    Q_INVOKABLE void signInToOneDrive();
+    Q_INVOKABLE void createVault(const QUrl& folder, const QString& name, const QString& password);
+    Q_INVOKABLE void addExistingVault(const QUrl& folder, const QString& password, const QString& secretKey);
+    Q_INVOKABLE void unlock(const QString& password);
+    Q_INVOKABLE void unlockWithSystem();
+    Q_INVOKABLE void lock();
+    Q_INVOKABLE void sync();
+    Q_INVOKABLE void showRecoveryKey(const QString& password);
+    Q_INVOKABLE void closeRecoveryKey();
+    Q_INVOKABLE bool saveRecoverySheet(const QUrl& file);
+    Q_INVOKABLE void changePassword(const QString& oldPassword, const QString& newPassword);
+    // Importing from Enpass: read the file, look at the preview, then import.
+    Q_INVOKABLE void readImport(const QUrl& file);
+    Q_INVOKABLE void runImport(bool includeTrashed, bool includeDuplicates);
+    Q_INVOKABLE void closeImport();
+    Q_INVOKABLE bool deleteImportFile();
+    Q_INVOKABLE EntryEditor* newEntry();
+    Q_INVOKABLE EntryEditor* openEntry(const QString& id);
+    Q_INVOKABLE void trashEntry(const QString& id);
+    Q_INVOKABLE void restoreEntry(const QString& id);
+    Q_INVOKABLE void emptyTrash();
+    Q_INVOKABLE QString generatePassword(int length, bool symbols) const;
+    Q_INVOKABLE QString generatePassphrase(int words) const;
+    Q_INVOKABLE void copyText(const QString& text) { clipboard_.copy(text); }
+    Q_INVOKABLE void copySecret(const QString& text);
+    Q_INVOKABLE void clearError();
+
+    void entriesChanged(); // after a local edit: refreshes the lists and syncs soon
+    void reportError(pm_status status);
+    pm_vault* vault() const { return vault_.get(); }
+    // Check that it's really the user. `done` isn't called if `context` is gone by then.
+    void verifyPassword(const QString& password, QObject* context, std::function<void(bool)> done);
+    void verifyWithSystem(QObject* context, std::function<void(bool)> done);
+
+Q_SIGNALS:
+    void statusChanged();
+    void busyChanged();
+    void syncingChanged();
+    void errorChanged();
+    void warningsChanged();
+    void recoveryKeyChanged();
+    void searchTextChanged();
+    void systemUnlockChanged();
+    void aboutToLock(); // the last chance to save
+    void oneDriveChanged();
+    void copied();
+    void passwordChanged();
+    void importReady(const QVariantMap& preview); // {items, warnings, total, trashed, duplicates}
+    void importDone(int count);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    struct Opened {
+        pm_status status = PM_OK;
+        std::shared_ptr<pm_vault> vault;
+        std::shared_ptr<pm_secret> key;
+    };
+    void setError(const QString& text);
+    void setStatus(Status status);
+    void setBusy(bool busy);
+    bool usesOneDrive() const { return folder_ == QLatin1String("onedrive:"); }
+    std::function<pm_status(pm_storage**)> storageFor(const QString& folder) const;
+    void openLocalVault();
+    void setUp(const QUrl& folder, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew);
+    void unlocked();
+    void refresh();
+    void dropKeptKey();
+    // Runs `work` in the background and `done` with its result on the UI thread.
+    template <class Work, class Done>
+    void run(Work work, Done done);
+
+    static inline VaultController* instance_ = nullptr;
+    std::unique_ptr<SecretStore> store_;
+    std::unique_ptr<SystemAuth> auth_;
+    std::shared_ptr<OneDrive> oneDrive_;
+    bool oneDriveReady_ = false;
+    std::shared_ptr<pm_vault> vault_;
+    Clipboard clipboard_;
+    EntryModel entries_, trash_;
+    QTimer syncSoon_, syncRegularly_, idle_;
+    Status status_ = Setup;
+    bool busy_ = false, syncing_ = false, syncAgain_ = false, lockWhenDone_ = false;
+    QString error_, name_, recoveryKey_, searchText_, folder_;
+    QStringList warnings_;
+    std::shared_ptr<pm_import> import_;
+    QString importFile_;
+    pmx::Secret keptKey_; // the vault key while locked, for unlocking through polkit
+    QDateTime lastPassword_;
+    int failures_ = 0;
+};

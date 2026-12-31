@@ -1,0 +1,7 @@
+{
+  "name": "io.github.holtsoftware.passwordmanager",
+  "description": "Connects browsers to Password Manager",
+  "path": "@PM_BROWSER_HOST@",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://akcfialahcdejlmfcknbfpglemolonoe/"]
+}

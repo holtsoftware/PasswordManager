@@ -1,0 +1,183 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import io.github.holtsoftware.passwordmanager
+
+Kirigami.ScrollablePage {
+    id: page
+    title: Vault.name
+
+    function open(editor) {
+        if (!editor)
+            return;
+        show("EntryPage.qml", { editor: editor });
+    }
+    function show(file, properties) {
+        applicationWindow().leave(() => {
+            while (pageStack.depth > 1)
+                pageStack.pop();
+            pageStack.push(Qt.resolvedUrl(file), properties ?? {});
+        });
+    }
+
+    actions: [
+        Kirigami.Action {
+            icon.name: "list-add"
+            text: qsTr("Add")
+            shortcut: StandardKey.New
+            onTriggered: { list.currentIndex = -1; page.open(Vault.newEntry()); }
+        },
+        Kirigami.Action {
+            icon.name: "lock"
+            text: qsTr("Lock")
+            shortcut: "Ctrl+L"
+            onTriggered: Vault.lock()
+        },
+        Kirigami.Action {
+            icon.name: "view-refresh"
+            text: Vault.syncing ? qsTr("Syncing…") : qsTr("Sync now")
+            enabled: !Vault.syncing
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Vault.sync()
+        },
+        Kirigami.Action {
+            icon.name: "internet-services"
+            text: qsTr("Sign in to OneDrive…")
+            visible: Vault.oneDriveSignInNeeded
+            onTriggered: Vault.signInToOneDrive()
+        },
+        Kirigami.Action {
+            icon.name: "user-trash"
+            text: qsTr("Trash")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.show("TrashPage.qml")
+        },
+        Kirigami.Action {
+            icon.name: "document-import"
+            text: qsTr("Import from Enpass…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.show("ImportPage.qml")
+        },
+        Kirigami.Action {
+            icon.name: "fingerprint"
+            text: qsTr("Unlock with fingerprint")
+            visible: Vault.systemUnlockSupported
+            checkable: true
+            checked: Vault.systemUnlockEnabled
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: {
+                if (Vault.systemUnlockEnabled)
+                    Vault.systemUnlockEnabled = false;
+                else
+                    fingerprintDialog.open();
+                checked = Qt.binding(() => Vault.systemUnlockEnabled);
+            }
+        },
+        Kirigami.Action {
+            icon.name: "password-copy"
+            text: qsTr("Change master password…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: passwordDialog.open()
+        },
+        Kirigami.Action {
+            icon.name: "documentinfo"
+            text: qsTr("Show secret key…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: keyDialog.open()
+        }
+    ]
+
+    Kirigami.PromptDialog {
+        id: fingerprintDialog
+        title: qsTr("Unlock with fingerprint?")
+        subtitle: qsTr("After you've unlocked once with your master password, your fingerprint or your login password can unlock the vault again until you close the app.\n\nWhile it is locked, the key stays in this computer's memory, so a locked vault is a little less protected.")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: Vault.systemUnlockEnabled = true
+    }
+    Kirigami.PromptDialog {
+        id: keyDialog
+        title: qsTr("Show secret key")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: { Vault.showRecoveryKey(keyPassword.text); keyPassword.text = ""; }
+        onRejected: keyPassword.text = ""
+        Kirigami.PasswordField {
+            id: keyPassword
+            placeholderText: qsTr("Master password")
+        }
+    }
+    Kirigami.PromptDialog {
+        id: passwordDialog
+        title: qsTr("Change master password")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        function clear() { oldPassword.text = newPassword.text = repeatPassword.text = ""; }
+        onAccepted: {
+            if (newPassword.text === repeatPassword.text)
+                Vault.changePassword(oldPassword.text, newPassword.text);
+            else
+                applicationWindow().showPassiveNotification(qsTr("The new passwords don't match."));
+            clear();
+        }
+        onRejected: clear()
+        ColumnLayout {
+            Kirigami.PasswordField { id: oldPassword; Layout.fillWidth: true; placeholderText: qsTr("Current master password") }
+            Kirigami.PasswordField { id: newPassword; Layout.fillWidth: true; placeholderText: qsTr("New master password") }
+            Kirigami.PasswordField { id: repeatPassword; Layout.fillWidth: true; placeholderText: qsTr("Repeat the new password") }
+        }
+    }
+
+    header: Controls.ToolBar {
+        contentItem: Kirigami.SearchField {
+            id: search
+            text: Vault.searchText
+            autoAccept: false
+            onTextChanged: Vault.searchText = text
+            Component.onCompleted: forceActiveFocus()
+        }
+    }
+
+    ListView {
+        id: list
+        objectName: "entryList"
+        model: Vault.entries
+        function openNew() { page.open(Vault.newEntry()); }
+        function openRow(row) { currentIndex = row; currentItem.clicked(); }
+        currentIndex: -1
+        reuseItems: true
+        delegate: Controls.ItemDelegate {
+            id: item
+            required property int index
+            required property string entryId
+            required property string title
+            required property string username
+            required property string url
+            width: ListView.view.width
+            highlighted: ListView.isCurrentItem
+            onClicked: { list.currentIndex = index; page.open(Vault.openEntry(entryId)); }
+            contentItem: ColumnLayout {
+                spacing: 0
+                Controls.Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: item.title !== "" ? item.title : qsTr("(no title)")
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.7
+                    visible: text !== ""
+                    text: item.username !== "" ? item.username : item.url
+                }
+            }
+        }
+        Kirigami.PlaceholderMessage {
+            anchors.centerIn: parent
+            width: parent.width - Kirigami.Units.gridUnit * 2
+            visible: list.count === 0
+            icon.name: Vault.searchText !== "" ? "search" : "lock"
+            text: Vault.searchText !== "" ? qsTr("Nothing found") : qsTr("No entries yet")
+            explanation: Vault.searchText !== "" ? "" : qsTr("Choose Add to save your first login.")
+        }
+    }
+}

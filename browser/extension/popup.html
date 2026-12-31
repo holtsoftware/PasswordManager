@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { color-scheme: light dark; }
+    body { width: 18rem; margin: 0; padding: .5rem; font: menu; }
+    button { display: block; width: 100%; padding: .5rem; border: 0; border-radius: .3rem; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+    button:hover, button:focus { background: color-mix(in srgb, Highlight 25%, transparent); }
+    small { display: block; opacity: .7; }
+    p { margin: .5rem; }
+  </style>
+</head>
+<body>
+  <div id="list"></div>
+  <p id="message" role="status">Asking the app…</p>
+  <button id="show" hidden>Open Password Manager</button>
+  <script src="popup.js"></script>
+</body>
+</html>

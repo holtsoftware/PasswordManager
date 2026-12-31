@@ -1,0 +1,55 @@
+# Everything but main(), so tests can use it too.
+qt_add_library(pmapp STATIC)
+qt_add_qml_module(pmapp
+    URI io.github.holtsoftware.passwordmanager
+    VERSION 1.0
+    NO_IMPORT_SCAN
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/io/github/holtsoftware/passwordmanager
+    SOURCES
+        src/browserbridge.cpp src/browserbridge.h
+        src/clipboard.cpp src/clipboard.h
+        src/entryeditor.cpp src/entryeditor.h
+        src/entrymodel.cpp src/entrymodel.h
+        src/onedrive.cpp src/onedrive.h
+        src/platform.cpp src/platform.h
+        src/pm.h
+        src/vaultcontroller.cpp src/vaultcontroller.h
+    QML_FILES
+        qml/BrowserDialog.qml
+        qml/EntriesPage.qml
+        qml/EntryPage.qml
+        qml/ImportPage.qml
+        qml/Main.qml
+        qml/RecoveryPage.qml
+        qml/SetupPage.qml
+        qml/TrashPage.qml
+        qml/UnlockPage.qml)
+target_include_directories(pmapp PUBLIC src)
+target_link_libraries(pmapp
+    PUBLIC pmcore Qt6::Concurrent Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    PRIVATE Qt6::DBus Qt6::Network Qt6::NetworkAuth KF6::Kirigami PolkitQt6-1::Core Qt6Keychain::Qt6Keychain)
+
+# From registering the app with Microsoft. Not a secret. OneDrive is hidden without it.
+set(PM_ONEDRIVE_CLIENT_ID "" CACHE STRING "Microsoft application (client) ID for OneDrive")
+target_compile_definitions(pmapp PRIVATE PM_ONEDRIVE_CLIENT_ID="${PM_ONEDRIVE_CLIENT_ID}")
+
+qt_add_executable(passwordmanager src/main.cpp)
+target_link_libraries(passwordmanager PRIVATE pmapp pmappplugin)
+# Qt is linked dynamically, so there are no static plugins to find.
+set_target_properties(passwordmanager PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+
+install(TARGETS passwordmanager pmcore ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES data/io.github.holtsoftware.passwordmanager.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES data/io.github.holtsoftware.passwordmanager.policy DESTINATION ${KDE_INSTALL_DATADIR}/polkit-1/actions)
+
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_executable(pmapp_onedrive_test tests/onedrive_test.cpp)
+    target_link_libraries(pmapp_onedrive_test PRIVATE pmapp Qt6::Network Qt6::Test)
+    add_test(NAME onedrive COMMAND pmapp_onedrive_test)
+    qt_add_executable(pmapp_test tests/app_test.cpp)
+    target_link_libraries(pmapp_test PRIVATE pmapp pmappplugin Qt6::Network Qt6::Test)
+    set_target_properties(pmapp_test PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+    add_test(NAME app COMMAND pmapp_test)
+    set_tests_properties(app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 180)
+endif()
