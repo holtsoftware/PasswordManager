@@ -148,7 +148,10 @@ public final class FillActivity extends Activity {
         boolean any = add(data, USERNAMES, username);
         any |= add(data, PASSWORDS, password);
         if (any)
-            setResult(RESULT_OK, new Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, data.build()));
+            setResult(RESULT_OK, new Intent()
+                .putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, data.build())
+                // Android 14 then forgets it, and asks us again the next time.
+                .putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true));
         finish();
     }
 

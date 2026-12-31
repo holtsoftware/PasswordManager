@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.service.autofill.AutofillService;
+import android.service.autofill.Dataset;
 import android.service.autofill.FillCallback;
 import android.service.autofill.FillContext;
 import android.service.autofill.FillRequest;
@@ -62,9 +63,11 @@ public final class VaultAutofillService extends AutofillService {
         PendingIntent open = PendingIntent.getActivity(this, ++lastRequest, intent, flags);
         RemoteViews label = new RemoteViews(getPackageName(), android.R.layout.simple_list_item_1);
         label.setTextViewText(android.R.id.text1, getString(R.string.fill_from));
-        callback.onSuccess(new FillResponse.Builder()
-            .setAuthentication(all.toArray(new AutofillId[0]), open.getIntentSender(), label)
-            .build());
+        // The item asks, and not the whole response: Android only fills in a single login for an item.
+        Dataset.Builder item = new Dataset.Builder(label).setAuthentication(open.getIntentSender());
+        for (AutofillId id : all)
+            item.setValue(id, null); // FillActivity has the values
+        callback.onSuccess(new FillResponse.Builder().addDataset(item.build()).build());
     }
 
     @Override public void onSaveRequest(SaveRequest request, SaveCallback callback) {
