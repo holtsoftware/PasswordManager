@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the app on a connected device or emulator, starts it, and saves a screenshot and log.
-# Usage: try-app.sh <APK> <output folder>
+# Usage: try-app.sh <APK> <output folder> [<APK of the login page>]
 set -u
 app=io.github.holtsoftware.passwordmanager
 mkdir -p "$2"
@@ -28,11 +28,26 @@ adb shell wm dismiss-keyguard
 sleep 4
 shot locked
 type_in 480 820 only-a-test-password # needs the secret key back from the Keystore
-tap 540 985
+tap 540 1320 # without the keyboard, the page is lower
 sleep 12
 shot unlocked
 adb shell settings put secure autofill_service $app/.VaultAutofillService
 adb shell dumpsys autofill | grep -i "service.*$app" | head -3
+if [ $# -ge 3 ]; then # fill in a login in another app
+    adb install -r "$3"
+    adb shell am start -W -n test.login/.Login
+    sleep 3
+    tap 540 600
+    sleep 3
+    shot autofill-offer
+    adb shell input keyevent BACK
+    tap 540 760 # the other field; the offer is just below it
+    sleep 3
+    shot autofill-offer-password
+    tap 300 920
+    sleep 4
+    shot autofill-window
+fi
 adb logcat -d > "$2/log.txt"
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
 adb shell pidof $app || { echo "The app isn't running"; exit 1; }

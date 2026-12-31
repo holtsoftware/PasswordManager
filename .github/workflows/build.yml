@@ -189,6 +189,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - run: packaging/android/build-login-app.sh "$PWD/login-test.apk"
       - name: Start it in the emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -197,7 +198,7 @@ jobs:
           target: default
           profile: pixel_6
           emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
-          script: packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots
+          script: packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots login-test.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:
