@@ -20,6 +20,11 @@ Kirigami.ScrollablePage {
             applicationWindow().showPassiveNotification(qsTr("Recovery sheet saved."))
     }
 
+    Connections {
+        target: Vault
+        function onRecoverySheetPrinted() { applicationWindow().showPassiveNotification(qsTr("Recovery sheet sent to the printer.")); }
+    }
+
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing
         Controls.Label {
@@ -40,8 +45,18 @@ Kirigami.ScrollablePage {
             type: Kirigami.MessageType.Warning
             text: qsTr("If you lose every copy of this key, nobody can open the vault. Print it or save it somewhere safe, but not in the same cloud storage as the vault.")
         }
-        RowLayout {
+        Flow { // it wraps on a phone
             Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
+            Layout.maximumWidth: buttons.implicitWidth
+            spacing: Kirigami.Units.smallSpacing
+            id: buttons
+            Controls.Button {
+                objectName: "print"
+                icon.name: "document-print"
+                text: qsTr("Print…")
+                onClicked: Vault.printRecoverySheet()
+            }
             Controls.Button {
                 icon.name: "document-save"
                 text: qsTr("Save recovery sheet…")

@@ -4,6 +4,7 @@
 #include "entrymodel.h"
 #include "onedrive.h"
 #include "platform.h"
+#include "recoverysheet.h"
 #include "pm.h"
 
 #include <QDateTime>
@@ -90,6 +91,7 @@ public:
     Q_INVOKABLE void showRecoveryKey(const QString& password);
     Q_INVOKABLE void closeRecoveryKey();
     Q_INVOKABLE bool saveRecoverySheet(const QUrl& file);
+    Q_INVOKABLE void printRecoverySheet(); // opens the system's print window
     Q_INVOKABLE void changePassword(const QString& oldPassword, const QString& newPassword);
     // Importing from Enpass: read the file, look at the preview, then import.
     Q_INVOKABLE void readImport(const QUrl& file);
@@ -135,6 +137,7 @@ Q_SIGNALS:
     void closing(); // another vault will be opened
     void oneDriveChanged();
     void copied();
+    void recoverySheetPrinted();
     void passwordChanged();
     void importReady(const QVariantMap& preview); // {items, warnings, total, trashed, duplicates}
     void importDone(int count);
@@ -172,6 +175,7 @@ private:
     };
     bool usesSealedKey() const { return systemUnlockEnabled() && auth_->canSign(); }
     void loadSealedKey();
+    RecoverySheet recoverySheet() const;
     void checkSystemUnlock();
     void saveSealedKey();
     void makeSealedKey();

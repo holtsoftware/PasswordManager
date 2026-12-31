@@ -859,6 +859,29 @@ void VaultController::closeRecoveryKey()
     Q_EMIT recoveryKeyChanged();
 }
 
+RecoverySheet VaultController::recoverySheet() const
+{
+    pm_id id{};
+    pm_vault_get_id(vault_.get(), &id);
+    return {name_, toHex(id), recoveryKey_};
+}
+
+void VaultController::printRecoverySheet()
+{
+    if (recoveryKey_.isEmpty())
+        return;
+    clearError();
+    const QPointer<VaultController> self(this);
+    ::printRecoverySheet(recoverySheet(), [self](const QString& error) {
+        if (!self)
+            return;
+        if (error.isEmpty())
+            Q_EMIT self->recoverySheetPrinted();
+        else
+            self->setError(error);
+    });
+}
+
 bool VaultController::saveRecoverySheet(const QUrl& url)
 {
     const QString path = url.toLocalFile();
@@ -869,14 +892,9 @@ bool VaultController::saveRecoverySheet(const QUrl& url)
         setError(tr("Don't keep the recovery sheet in the vault folder: anyone who gets the vault would have both."));
         return false;
     }
-    pm_id id{};
-    pm_vault_get_id(vault_.get(), &id);
     QSaveFile file(path);
     const bool ok = file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
-        && file.write(tr("Password Manager recovery sheet\n\nVault: %1\nVault ID: %2\nSecret key: %3\n\n"
-                         "You need this secret key and your master password to open the vault on a new device.\n"
-                         "Keep it somewhere safe, away from the vault itself. Don't write the master password on it.\n")
-                          .arg(name_, toHex(id), recoveryKey_).toUtf8()) > 0
+        && file.write(recoverySheet().text().toUtf8()) > 0
         && file.commit();
     if (!ok)
         setError(tr("The recovery sheet couldn't be saved."));

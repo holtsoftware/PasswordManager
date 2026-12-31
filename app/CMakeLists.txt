@@ -14,6 +14,7 @@ qt_add_qml_module(pmapp
         src/onedrive.cpp src/onedrive.h
         src/platform.h
         src/pm.h
+        src/recoverysheet.cpp src/recoverysheet.h
         src/vaultcontroller.cpp src/vaultcontroller.h
     QML_FILES
         qml/BrowserDialog.qml
@@ -25,6 +26,10 @@ qt_add_qml_module(pmapp
         qml/SetupPage.qml
         qml/TrashPage.qml
         qml/UnlockPage.qml)
+if(NOT ANDROID AND NOT IOS)
+    target_sources(pmapp PRIVATE src/print_desktop.cpp)
+    target_link_libraries(pmapp PUBLIC Qt6::Widgets PRIVATE Qt6::PrintSupport)
+endif()
 qt_add_resources(pmapp appicon PREFIX / BASE data FILES data/io.github.holtsoftware.passwordmanager.svg)
 target_include_directories(pmapp PUBLIC src PRIVATE ../browser)
 target_link_libraries(pmapp
@@ -106,7 +111,7 @@ if(BUILD_TESTING)
     target_link_libraries(pmapp_onedrive_test PRIVATE pmapp Qt6::Network Qt6::Test)
     add_test(NAME onedrive COMMAND pmapp_onedrive_test)
     qt_add_executable(pmapp_test tests/app_test.cpp)
-    target_link_libraries(pmapp_test PRIVATE pmapp pmappplugin Qt6::Network Qt6::Test)
+    target_link_libraries(pmapp_test PRIVATE pmapp pmappplugin Qt6::Network Qt6::PrintSupport Qt6::Test)
     target_compile_definitions(pmapp_test PRIVATE PM_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     set_target_properties(pmapp_test PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     add_test(NAME app COMMAND pmapp_test)

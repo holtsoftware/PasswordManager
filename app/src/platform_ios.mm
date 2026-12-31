@@ -1,6 +1,7 @@
 #include "platform.h"
 
 #include "keyseal.h"
+#include "recoverysheet.h"
 
 #include <BreezeIcons>
 #include <QCoreApplication>
@@ -270,4 +271,21 @@ void copySecretOnIos(const QString& text)
                                          UIPasteboardOptionLocalOnly: @YES,
                                          UIPasteboardOptionExpirationDate: [NSDate dateWithTimeIntervalSinceNow:30],
                                      }];
+}
+
+void printRecoverySheet(const RecoverySheet& sheet, std::function<void(QString)> done)
+{
+    UIPrintInteractionController* printing = UIPrintInteractionController.sharedPrintController;
+    UIPrintInfo* info = [UIPrintInfo printInfo];
+    info.jobName = QCoreApplication::translate("RecoverySheet", "Recovery sheet").toNSString();
+    printing.printInfo = info;
+    printing.printingItem = sheet.pdf().toNSData();
+    [printing presentAnimated:YES
+            completionHandler:^(UIPrintInteractionController* controller, BOOL completed, NSError* error) {
+                controller.printingItem = nil;
+                if (error)
+                    done(QString::fromNSString(error.localizedDescription));
+                else if (completed)
+                    done({});
+            }];
 }

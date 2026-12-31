@@ -16,7 +16,11 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QApplication>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QSettings>
+#include <QTextDocument>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -121,6 +125,21 @@ private Q_SLOTS:
         QCOMPARE(c->status(), VaultController::Setup);
     }
 
+    void recoverySheet()
+    {
+        const QString key = u"PM1-AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH"_s;
+        const RecoverySheet sheet{u"<b>Me & you</b>"_s, u"0123abcd"_s, key};
+        QVERIFY(sheet.text().contains(key));
+        const auto doc = sheet.document();
+        QString text = doc->toPlainText();
+        QVERIFY(text.contains(u"<b>Me & you</b>"_s)); // shown as it is, not as formatting
+        QVERIFY(text.contains(u"0123abcd"_s));
+        QVERIFY(text.remove(u'\n').remove(QChar::LineSeparator).contains(key)); // complete, though in two lines
+        const QByteArray pdf = sheet.pdf();
+        QVERIFY(pdf.startsWith("%PDF-") && pdf.size() > 1000);
+        QCOMPARE(pdf.count("/Type /Page\n"), 1);
+    }
+
     void createEditAndLock()
     {
         auto c = make();
@@ -135,8 +154,28 @@ private Q_SLOTS:
         QVERIFY(!c->saveRecoverySheet(QUrl::fromLocalFile(home() + u"/sheet.txt"_s))); // not next to the vault
         QTemporaryDir other;
         QVERIFY(c->saveRecoverySheet(QUrl::fromLocalFile(other.filePath(u"sheet.txt"_s))));
+#ifdef Q_OS_LINUX // on Windows, the print window belongs to the system
+        QSignalSpy printed(c.get(), &VaultController::recoverySheetPrinted);
+        const auto printWindow = [] { return qobject_cast<QPrintDialog*>(QApplication::activeModalWidget()); };
+        c->printRecoverySheet();
+        QTRY_VERIFY(printWindow());
+        printWindow()->reject();
+        QTRY_VERIFY(!printWindow());
+        QCOMPARE(printed.size(), 0);
+        c->printRecoverySheet();
+        QTRY_VERIFY(printWindow());
+        const QString pdf = other.filePath(u"sheet.pdf"_s);
+        printWindow()->printer()->setOutputFormat(QPrinter::PdfFormat);
+        printWindow()->printer()->setOutputFileName(pdf);
+        printWindow()->done(QDialog::Accepted); // not accept(), which would take the printer chosen in the window
+        QTRY_COMPARE(printed.size(), 1);
+        QVERIFY(QFileInfo(pdf).size() > 1000);
+        QVERIFY(c->error().isEmpty());
+#endif
         c->closeRecoveryKey();
         QVERIFY(c->recoveryKey().isEmpty());
+        c->printRecoverySheet(); // there is nothing to print anymore
+        QVERIFY(!QApplication::activeModalWidget());
 
         std::unique_ptr<EntryEditor> e(c->newEntry());
         e->setTitle(u"GitHub"_s);
@@ -1055,7 +1094,7 @@ private Q_SLOTS:
 
 int main(int argc, char** argv)
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     setUpStyle();
     AppTest test;
     return QTest::qExec(&test, argc, argv);

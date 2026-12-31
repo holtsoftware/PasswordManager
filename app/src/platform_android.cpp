@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "recoverysheet.h"
 #include "vaultcontroller.h"
 
 #include <BreezeIcons>
@@ -243,4 +244,13 @@ void watchScreenLock(QObject* context_, std::function<void()> locked)
         return true;
     }();
     Q_UNUSED(once)
+}
+
+// Android's print screen shows by itself how it went, so `done` isn't called.
+void printRecoverySheet(const RecoverySheet& sheet, std::function<void(QString)>)
+{
+    const QJniObject pdf = toJava(sheet.pdf());
+    const QJniObject name = QJniObject::fromString(QCoreApplication::translate("RecoverySheet", "Recovery sheet"));
+    QJniObject::callStaticMethod<void>("io/github/holtsoftware/passwordmanager/Printing", "print", "(Landroid/app/Activity;[BLjava/lang/String;)V",
+                                       context().object(), pdf.object<jbyteArray>(), name.object<jstring>());
 }

@@ -1,7 +1,13 @@
 #include "browserbridge.h"
 #include "vaultcontroller.h"
 
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
 #include <QGuiApplication>
+using Application = QGuiApplication;
+#else
+#include <QApplication>
+using Application = QApplication; // the print window needs it
+#endif
 #include <QIcon>
 #include <QQmlApplicationEngine>
 
@@ -9,7 +15,7 @@ using namespace Qt::StringLiterals;
 
 int main(int argc, char* argv[])
 {
-    QGuiApplication app(argc, argv);
+    Application app(argc, argv);
     const uint32_t v = pm_version();
     QCoreApplication::setOrganizationName(u"holtsoftware"_s);
     QCoreApplication::setApplicationName(u"passwordmanager"_s);
@@ -33,5 +39,5 @@ int main(int argc, char* argv[])
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
-    return QGuiApplication::exec();
+    return Application::exec();
 }
