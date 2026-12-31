@@ -130,7 +130,7 @@ std::vector<FileInfo> FolderStorage::list()
             if (utf8.starts_with(temp_prefix) || !it->is_regular_file(gone))
                 continue;
             const auto size = it->file_size(gone);
-            const auto time = it->last_write_time(gone).time_since_epoch().count();
+            const auto time = static_cast<long long>(it->last_write_time(gone).time_since_epoch().count()); // 128 bits on Android
             if (!gone)
                 out.push_back({folder.empty() ? utf8 : folder + "/" + utf8,
                                std::to_string(size) + ":" + std::to_string(time)});

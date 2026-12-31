@@ -110,7 +110,7 @@ jobs:
               -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=$2 \
               -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
               -DANDROID_ABI=$1 -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared
-            cmake --build build-$1
+            cmake --build build-$1 -- -k 0 # report all errors
           }
           build x86_64 x64-android # for the emulator
           build arm64-v8a arm64-android # for phones
