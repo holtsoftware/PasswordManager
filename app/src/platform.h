@@ -20,7 +20,9 @@ public:
 class SystemAuth {
 public:
     virtual ~SystemAuth() = default;
+    // Must answer at once. If the system is slow to say, false at first, and then `changed` is called.
     virtual bool available() = 0;
+    std::function<void()> changed; // set by whoever uses this; called on the main thread
     virtual void authenticate(std::function<void(bool ok)> done) = 0;
 
     // Whether signature() works. If so, a copy of the vault key is saved, encrypted with a signature.
@@ -38,7 +40,7 @@ public:
 
 std::unique_ptr<SecretStore> createSecretStore();
 std::unique_ptr<SystemAuth> createSystemAuth();
-QString systemAuthName(); // to complete "Unlock with ..."
+QString systemAuthName(); // to complete "Unlock with ..."; may differ after `changed`
 void setUpStyle(); // call before loading QML
 // Calls `locked` whenever the user's screen locks.
 void watchScreenLock(QObject* context, std::function<void()> locked);

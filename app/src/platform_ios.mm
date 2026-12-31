@@ -9,6 +9,8 @@
 #include <QPointer>
 #include <QQuickStyle>
 #include <QTimer>
+#include <atomic>
+#include <memory>
 
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
@@ -62,20 +64,33 @@ public:
 };
 
 // Face ID and Touch ID. They release a random secret from the Keychain, which "signs" the challenge.
+// The system's service for this can take long to answer, so it is never asked on the main thread.
+std::atomic<bool> biometricsAvailable = false, usesTouchId = false;
+
 class BiometricAuth : public SystemAuth {
 public:
-    bool available() override
+    BiometricAuth()
     {
-        return [[[LAContext alloc] init] canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:nil];
+        check();
+        const std::weak_ptr<bool> alive = alive_;
+        observer_ = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+                                                                     queue:NSOperationQueue.mainQueue
+                                                                usingBlock:^(NSNotification*) {
+                                                                    if (alive.lock())
+                                                                        check(); // it may have been set up in the meantime
+                                                                }];
     }
-    bool canSign() override { return available(); }
+    ~BiometricAuth() override { [NSNotificationCenter.defaultCenter removeObserver:observer_]; }
+
+    bool available() override { return biometricsAvailable; }
+    bool canSign() override { return true; }
     void authenticate(std::function<void(bool)> done) override
     {
-        [[[LAContext alloc] init] evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-                                 localizedReason:reason()
-                                           reply:^(BOOL ok, NSError*) {
-                                               QMetaObject::invokeMethod(qApp, [done, ok] { done(ok); }, Qt::QueuedConnection);
-                                           }];
+        NSString* const why = reason();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            const bool ok = confirm([[LAContext alloc] init], why);
+            QMetaObject::invokeMethod(qApp, [done, ok] { done(ok); }, Qt::QueuedConnection);
+        });
     }
     void signature(const QByteArray& challenge, bool create, std::function<void(QByteArray)> done) override
     {
@@ -87,6 +102,25 @@ public:
     }
 
 private:
+    void check()
+    {
+        const std::weak_ptr<bool> alive = alive_;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            LAContext* context = [[LAContext alloc] init];
+            const bool available = [context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:nil];
+            const bool touch = context.biometryType == LABiometryTypeTouchID;
+            QMetaObject::invokeMethod(qApp, [this, alive, available, touch] {
+                const bool same = biometricsAvailable == available && usesTouchId == touch;
+                biometricsAvailable = available;
+                usesTouchId = touch;
+                if (same || !alive.lock())
+                    return;
+                qInfo("%s is %s", qPrintable(systemAuthName()), available ? "available" : "not available");
+                if (changed)
+                    changed();
+            }, Qt::QueuedConnection);
+        });
+    }
     static NSString* reason() { return QCoreApplication::translate("Platform", "Unlock your vault").toNSString(); }
 
     static bool makeSecret()
@@ -159,6 +193,9 @@ private:
         wipe(secret);
         return result;
     }
+
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+    id observer_ = nil;
 };
 
 constexpr NSTimeInterval maxAway = 10 * 60; // like the app's own idle time, which doesn't count while iOS has it paused
@@ -167,12 +204,7 @@ constexpr NSTimeInterval maxAway = 10 * 60; // like the app's own idle time, whi
 
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<KeychainStore>(); }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<BiometricAuth>(); }
-QString systemAuthName()
-{
-    LAContext* context = [[LAContext alloc] init];
-    [context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:nil]; // sets the type
-    return context.biometryType == LABiometryTypeTouchID ? u"Touch ID"_s : u"Face ID"_s;
-}
+QString systemAuthName() { return usesTouchId ? u"Touch ID"_s : u"Face ID"_s; }
 
 void setUpStyle()
 {

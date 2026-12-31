@@ -36,7 +36,7 @@ class VaultController : public QObject {
     Q_PROPERTY(bool oneDriveSignInNeeded READ oneDriveSignInNeeded NOTIFY oneDriveChanged) // for the current vault
     Q_PROPERTY(bool systemUnlockSupported READ systemUnlockSupported NOTIFY systemUnlockChanged)
     Q_PROPERTY(bool systemUnlockAfterRestart READ systemUnlockAfterRestart NOTIFY systemUnlockChanged)
-    Q_PROPERTY(QString systemUnlockName READ systemUnlockName CONSTANT)
+    Q_PROPERTY(QString systemUnlockName READ systemUnlockName NOTIFY systemUnlockChanged)
     Q_PROPERTY(bool systemUnlockEnabled READ systemUnlockEnabled WRITE setSystemUnlockEnabled NOTIFY systemUnlockChanged)
     Q_PROPERTY(bool systemUnlockReady READ systemUnlockReady NOTIFY systemUnlockChanged) // can be used right now
 public:
@@ -172,6 +172,7 @@ private:
     };
     bool usesSealedKey() const { return systemUnlockEnabled() && auth_->canSign(); }
     void loadSealedKey();
+    void checkSystemUnlock();
     void saveSealedKey();
     void makeSealedKey();
     void unlockWithSealedKey();

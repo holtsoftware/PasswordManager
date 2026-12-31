@@ -37,6 +37,9 @@ for try in 1 2 3; do # a simulator that has just started may still be busy
 done
 [ -n "$started" ] || fail "The app didn't start"
 sleep 30
+# In a new simulator, the service for Face ID can take minutes to start. The app must not wait for that, but the test has to.
+for try in $(seq 60); do grep -q "Face ID is available" "$out/err.txt" && break; sleep 10; done
+step "Waited for Face ID: $(grep "ID is" "$out/err.txt" || echo "it isn't available")"
 sim io "$phone" screenshot "$out/start.png"
 head -40 "$out/err.txt"
 sim spawn "$phone" launchctl list | grep $app || fail "The app isn't running anymore"

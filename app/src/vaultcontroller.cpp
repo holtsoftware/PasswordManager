@@ -127,8 +127,9 @@ VaultController::VaultController(std::unique_ptr<SecretStore> store, std::unique
     // The user may have added a fingerprint in the system's settings in the meantime.
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive)
-            Q_EMIT systemUnlockChanged();
+            checkSystemUnlock();
     });
+    auth_->changed = [this] { checkSystemUnlock(); };
     // A new token arrives from whichever thread is syncing.
     const QPointer<VaultController> self(this);
     oneDrive_ = std::make_shared<OneDrive>(oneDriveSettings(), [self](const QString& token) {
@@ -635,6 +636,14 @@ void VaultController::unlockWithSystem()
             return reportError(status);
         unlocked();
     });
+}
+
+// Whether it's available may have changed, or only be known now.
+void VaultController::checkSystemUnlock()
+{
+    if (status_ == Locked && !busy_ && sealedKey_.isEmpty())
+        loadSealedKey();
+    Q_EMIT systemUnlockChanged();
 }
 
 void VaultController::loadSealedKey()

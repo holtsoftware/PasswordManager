@@ -52,7 +52,10 @@ QByteArray deviceKey = "device";
 int prompts = 0;
 bool answer = true; // false: the prompt stays open
 std::function<void()> pending;
+struct SigningAuth;
+SigningAuth* signingAuth = nullptr; // the newest one
 struct SigningAuth : TestAuth {
+    SigningAuth() { signingAuth = this; }
     bool canSign() override { return true; }
     void signature(const QByteArray& challenge, bool, std::function<void(QByteArray)> done) override
     {
@@ -310,6 +313,22 @@ private Q_SLOTS:
         idle(*c);
         c->lock();
         QVERIFY(c->systemUnlockReady());
+
+        // The system may take a while to say that it's available. The app doesn't wait, and catches up later.
+        c.reset();
+        hasFinger = false;
+        c = makeSigning();
+        QTest::qWait(50);
+        QCOMPARE(c->status(), VaultController::Locked);
+        QVERIFY(!c->systemUnlockSupported() && !c->systemUnlockReady());
+        QSignalSpy changed(c.get(), &VaultController::systemUnlockChanged);
+        hasFinger = true;
+        signingAuth->changed();
+        QVERIFY(!changed.isEmpty() && c->systemUnlockSupported());
+        QTRY_VERIFY(c->systemUnlockReady());
+        c->unlockWithSystem();
+        QTRY_COMPARE(c->status(), VaultController::Unlocked);
+        idle(*c);
 
         // Too long since the master password, or a clock that went backwards.
         const QByteArray saved = wallet[name];
