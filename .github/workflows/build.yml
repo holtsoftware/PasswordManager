@@ -91,3 +91,38 @@ jobs:
         with:
           name: windows-installer
           path: build/PasswordManager-*-setup.exe
+  android: # the core library only, so far
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_API: 28 # Android 9, the oldest that Qt 6.10 supports
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Install libraries
+        run: |
+          for t in x64-android arm64-android; do
+            "$VCPKG_INSTALLATION_ROOT/vcpkg" install openssl:$t catch2:$t nlohmann-json:$t
+          done
+      - name: Build
+        run: |
+          build() { # architecture, vcpkg triplet
+            cmake -S . -B build-$1 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPM_BUILD_APP=OFF \
+              -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=$2 \
+              -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=$1 -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared
+            cmake --build build-$1
+          }
+          build x86_64 x64-android # for the emulator
+          build arm64-v8a arm64-android # for phones
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test in the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          script: packaging/android/test-core.sh build-x86_64 "$ANDROID_NDK_HOME" x86_64-linux-android

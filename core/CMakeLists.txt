@@ -55,6 +55,9 @@ if(BUILD_TESTING)
 
     find_package(Catch2 3 REQUIRED)
     include(Catch)
+    if(CMAKE_CROSSCOMPILING) # the tests can't run while building, which is when they are normally listed
+        set(CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
+    endif()
     add_executable(pmcore_unit_tests tests/crypto_test.cpp tests/enpass_test.cpp tests/features_test.cpp tests/passkey_test.cpp tests/vault_test.cpp)
     target_link_libraries(pmcore_unit_tests PRIVATE pmcore_objects pm_warnings Catch2::Catch2WithMain)
     catch_discover_tests(pmcore_unit_tests)
