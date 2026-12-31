@@ -30,6 +30,11 @@ class VaultController : public QObject {
     Q_PROPERTY(QString vaultsFolder READ vaultsFolder CONSTANT)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged) // empty unless being shown
     Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    // The tree, from top to bottom: {categoryId, name, path, parents, count, hasChildren}. `parents` starts at the top.
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
+    Q_PROPERTY(QVariantMap categoryTotals READ categoryTotals NOTIFY categoriesChanged) // {all, none}
+    Q_PROPERTY(QString category READ category WRITE setCategory NOTIFY categoryChanged) // shown now. Empty for all, or "none"
+    Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged) // {entryId, title}
     Q_PROPERTY(EntryModel* entries READ entries CONSTANT)
     Q_PROPERTY(EntryModel* trash READ trash CONSTANT)
     Q_PROPERTY(bool oneDriveSupported READ oneDriveSupported CONSTANT)
@@ -58,6 +63,11 @@ public:
     QString recoveryKey() const { return recoveryKey_; }
     QString searchText() const { return searchText_; }
     void setSearchText(const QString& text);
+    QVariantList categories() const { return categories_; }
+    QVariantMap categoryTotals() const { return categoryTotals_; }
+    QString category() const { return category_; }
+    void setCategory(const QString& id);
+    QVariantList templates() const { return templates_; }
     EntryModel* entries() { return &entries_; }
     EntryModel* trash() { return &trash_; }
     bool oneDriveSupported() const;
@@ -98,7 +108,12 @@ public:
     Q_INVOKABLE void runImport(bool includeTrashed, bool includeDuplicates);
     Q_INVOKABLE void closeImport();
     Q_INVOKABLE bool deleteImportFile();
-    Q_INVOKABLE EntryEditor* newEntry();
+    Q_INVOKABLE bool saveCategory(const QString& id, const QString& name, const QString& parent); // an empty id for a new one
+    Q_INVOKABLE void removeCategory(const QString& id); // what is in it moves up
+    Q_INVOKABLE EntryEditor* newEntry(); // in the category that is shown
+    Q_INVOKABLE EntryEditor* newFromTemplate(const QString& id);
+    Q_INVOKABLE EntryEditor* newTemplate();
+    Q_INVOKABLE EntryEditor* templateFrom(EntryEditor* entry); // without its values
     Q_INVOKABLE EntryEditor* openEntry(const QString& id);
     Q_INVOKABLE void trashEntry(const QString& id);
     Q_INVOKABLE void restoreEntry(const QString& id);
@@ -135,6 +150,9 @@ Q_SIGNALS:
     void warningsChanged();
     void recoveryKeyChanged();
     void searchTextChanged();
+    void categoriesChanged();
+    void categoryChanged();
+    void templatesChanged();
     void systemUnlockChanged();
     void aboutToLock(); // the last chance to save
     void closing(); // another vault will be opened
@@ -178,6 +196,11 @@ private:
     };
     bool usesSealedKey() const { return systemUnlockEnabled() && auth_->canSign(); }
     void loadSealedKey();
+    void loadCategories();
+    EntryEditor* makeEditor(pm_status status, pmx::Entry entry);
+    QVariantList categories_, templates_;
+    QVariantMap categoryTotals_;
+    QString category_;
     RecoverySheet recoverySheet() const;
     void checkSystemUnlock();
     void saveSealedKey();

@@ -48,7 +48,13 @@ struct Info {
     std::string type, title;
     std::vector<std::string> usernames, urls, tags;
     std::vector<std::string> passkeys; // the websites (RP IDs) this entry has passkeys for
+    Id category{}; // the entry of the category this is in. All zero for none
 };
+
+// Categories and templates are entries too, so that they sync and merge like the rest. A category's name is
+// its title, and its `category` is the one it is inside of. A template's `category` is for what is made from it.
+inline constexpr std::string_view category_type = "category", template_type = "template";
+inline bool is_item(const Info& i) { return i.type != category_type && i.type != template_type; }
 
 struct Entry {
     Info info;
@@ -71,7 +77,7 @@ SecretBytes encode_history(const std::vector<OldVersion>& history);
 std::vector<OldVersion> decode_history(crypto::View in);
 SecretBytes encode_entry(const Entry& entry);
 Entry decode_entry(crypto::View in);
-inline constexpr std::size_t info_items = 9;
+inline constexpr std::size_t info_items = 10;
 void write_info(cbor::Writer& w, const Info& info); // info_items map items
 bool read_info(cbor::Reader& r, std::string_view key, Info& info);
 

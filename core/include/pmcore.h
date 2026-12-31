@@ -166,6 +166,7 @@ PM_API void pm_changes_free(pm_changes* changes);
 typedef struct {
     pm_id id;
     pm_str type, title, username, url; /* the first username and URL */
+    pm_id category;                    /* the category this is in. All zero for none */
     int64_t modified_ms;               /* since 1970, UTC */
 } pm_summary;
 
@@ -175,6 +176,13 @@ PM_API pm_status pm_vault_list_trash(pm_vault* vault, pm_list** out); /* newest 
 PM_API pm_status pm_vault_search(pm_vault* vault, pm_str query, size_t max_results, pm_list** out);
 /* For autofill: strict. Pass the page's real address from the browser. */
 PM_API pm_status pm_vault_find_for_url(pm_vault* vault, pm_str url, pm_list** out);
+/* Categories form a tree: the summary's `category` is the one it is inside of. Categories and templates are
+ * entries of the types "category" and "template": make, rename, load and save them as such. They are not in the
+ * lists above, except for templates in the trash. */
+PM_API pm_status pm_vault_list_categories(pm_vault* vault, pm_list** out); /* by title */
+PM_API pm_status pm_vault_list_templates(pm_vault* vault, pm_list** out);  /* by title */
+/* What is in it moves to the category around it. Don't use pm_vault_trash_entry for this. */
+PM_API pm_status pm_vault_remove_category(pm_vault* vault, const pm_id* category);
 PM_API size_t pm_list_count(const pm_list* list);
 PM_API pm_status pm_list_get(const pm_list* list, size_t index, pm_summary* out);
 PM_API void pm_list_free(pm_list* list);
@@ -182,6 +190,10 @@ PM_API void pm_list_free(pm_list* list);
 /* ---------- Entries ---------- */
 
 PM_API pm_status pm_entry_new(pm_vault* vault, pm_str type, pm_entry** out);
+/* A new login with the template's fields, their values, and everything else but its title. */
+PM_API pm_status pm_entry_new_from_template(pm_vault* vault, const pm_id* template_id, pm_entry** out);
+/* A new template with the entry's title, tags, category and fields, but without any values. */
+PM_API pm_status pm_template_new_from_entry(const pm_entry* entry, pm_entry** out);
 PM_API pm_status pm_entry_load(pm_vault* vault, const pm_id* id, pm_entry** out);
 PM_API pm_status pm_entry_save(pm_entry* entry); /* locally. The next sync uploads it. */
 PM_API void pm_entry_free(pm_entry* entry);
@@ -200,6 +212,10 @@ PM_API pm_status pm_entry_set_urls(pm_entry* entry, const pm_str* items, size_t 
 PM_API size_t pm_entry_tag_count(const pm_entry* entry);
 PM_API pm_str pm_entry_tag(const pm_entry* entry, size_t index);
 PM_API pm_status pm_entry_set_tags(pm_entry* entry, const pm_str* items, size_t count);
+
+PM_API pm_status pm_entry_category(const pm_entry* entry, pm_id* out); /* all zero for none */
+/* NULL or all zero for none. PM_ERR_INVALID_ARG if it would put a category inside itself. */
+PM_API pm_status pm_entry_set_category(pm_entry* entry, const pm_id* category);
 
 /* Fields: "password", "text", "note", "otp", "recovery_codes", "passkey" and so on. Listing them never returns values.
  * They keep their order. The first "password" is the one to sign in with. */

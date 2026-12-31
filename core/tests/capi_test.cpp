@@ -470,6 +470,155 @@ TEST_CASE("C API: fields can be renamed and moved, and stay that way")
     CHECK((text(info.label) == "Wi-Fi" && text(info.kind) == "password" && info.is_secret));
 }
 
+TEST_CASE("C API: categories form a tree, and stay whole when one is removed")
+{
+    Folder f;
+    Device d(f, "a");
+    Secret key;
+    d.create(key);
+    const auto add = [&](const char* type, const char* title, const pm_id* in) {
+        Entry e;
+        REQUIRE(pm_entry_new(d.vault, str(type), e.out()) == PM_OK);
+        REQUIRE(pm_entry_set_title(e, str(title)) == PM_OK);
+        REQUIRE(pm_entry_set_category(e, in) == PM_OK);
+        REQUIRE(pm_entry_save(e) == PM_OK);
+        return pm_entry_id(e);
+    };
+    const pm_id none{};
+    const pm_id work = add("category", "Work", nullptr), servers = add("category", "Servers", &work);
+    const pm_id web = add("category", "Web", &servers), login = add("login", "Router", &servers);
+    const auto parent = [&](const pm_id& id) {
+        Entry e;
+        pm_id out{};
+        REQUIRE(pm_entry_load(d.vault, &id, e.out()) == PM_OK);
+        REQUIRE(pm_entry_category(e, &out) == PM_OK);
+        return out;
+    };
+    List list;
+    pm_summary s{};
+    REQUIRE(pm_vault_list(d.vault, list.out()) == PM_OK); // only what isn't a category
+    REQUIRE(pm_list_count(list) == 1);
+    REQUIRE(pm_list_get(list, 0, &s) == PM_OK);
+    CHECK((same(s.id, login) && same(s.category, servers)));
+    REQUIRE(pm_vault_search(d.vault, str("work"), 0, list.out()) == PM_OK);
+    CHECK(pm_list_count(list) == 0);
+    REQUIRE(pm_vault_list_categories(d.vault, list.out()) == PM_OK);
+    REQUIRE(pm_list_count(list) == 3);
+    REQUIRE(pm_list_get(list, 0, &s) == PM_OK); // by title
+    CHECK((same(s.id, servers) && same(s.category, work)));
+
+    Entry e;
+    REQUIRE(pm_entry_load(d.vault, &work, e.out()) == PM_OK);
+    CHECK(pm_entry_set_category(e, &work) == PM_ERR_INVALID_ARG);
+    CHECK(pm_entry_set_category(e, &web) == PM_ERR_INVALID_ARG); // it is inside of Work
+    CHECK(pm_entry_set_category(e, &login) == PM_ERR_NOT_FOUND); // not a category
+    CHECK(pm_vault_remove_category(d.vault, &login) == PM_ERR_NOT_FOUND);
+
+    REQUIRE(pm_vault_remove_category(d.vault, &servers) == PM_OK);
+    CHECK((same(parent(web), work) && same(parent(login), work)));
+    REQUIRE(pm_vault_list_trash(d.vault, list.out()) == PM_OK);
+    CHECK(pm_list_count(list) == 0); // a category can't be restored from there
+    REQUIRE(pm_vault_remove_category(d.vault, &work) == PM_OK);
+    CHECK((same(parent(web), none) && same(parent(login), none)));
+    CHECK(pm_vault_remove_category(d.vault, &work) == PM_ERR_NOT_FOUND);
+}
+
+TEST_CASE("C API: categories moved into each other on two devices don't disappear")
+{
+    Folder f;
+    Device a(f, "a"), b(f, "b");
+    Secret key;
+    a.create(key);
+    pm_id ids[2];
+    for (auto& id : ids) {
+        Entry e;
+        REQUIRE(pm_entry_new(a.vault, str("category"), e.out()) == PM_OK);
+        REQUIRE(pm_entry_save(e) == PM_OK);
+        id = pm_entry_id(e);
+    }
+    Changes changes;
+    REQUIRE(pm_vault_sync(a.vault, changes.out()) == PM_OK);
+    b.open(key);
+    REQUIRE(pm_vault_sync(b.vault, changes.out()) == PM_OK);
+    const auto move = [](Device& d, const pm_id& id, const pm_id& to) {
+        Entry e;
+        REQUIRE(pm_entry_load(d.vault, &id, e.out()) == PM_OK);
+        REQUIRE(pm_entry_set_category(e, &to) == PM_OK);
+        REQUIRE(pm_entry_save(e) == PM_OK);
+    };
+    move(a, ids[0], ids[1]);
+    move(b, ids[1], ids[0]);
+    for (Device* d : {&a, &b, &a})
+        REQUIRE(pm_vault_sync(d->vault, changes.out()) == PM_OK);
+    std::string top[2];
+    for (Device* d : {&a, &b}) {
+        List list;
+        REQUIRE(pm_vault_list_categories(d->vault, list.out()) == PM_OK);
+        REQUIRE(pm_list_count(list) == 2);
+        int on_top = 0;
+        for (std::size_t i = 0; i < 2; ++i) {
+            pm_summary s{};
+            REQUIRE(pm_list_get(list, i, &s) == PM_OK);
+            if (same(s.category, pm_id{})) {
+                ++on_top;
+                top[d == &b] = std::string(reinterpret_cast<const char*>(s.id.bytes), 16);
+            }
+        }
+        CHECK(on_top == 1);
+    }
+    CHECK(top[0] == top[1]);
+}
+
+TEST_CASE("C API: templates give new entries their fields, and never take secrets from an entry")
+{
+    Folder f;
+    Device d(f, "a");
+    Secret key;
+    d.create(key);
+    Entry e, t, made;
+    REQUIRE(pm_entry_new(d.vault, str("login"), e.out()) == PM_OK);
+    REQUIRE(pm_entry_set_title(e, str("Office")) == PM_OK);
+    const pm_str user = str("me"), tag = str("network");
+    REQUIRE(pm_entry_set_usernames(e, &user, 1) == PM_OK);
+    REQUIRE(pm_entry_set_tags(e, &tag, 1) == PM_OK);
+    pm_id field{}, otp{};
+    REQUIRE(pm_entry_add_field(e, str("password"), true, Pass("secret"), &field) == PM_OK);
+    REQUIRE(pm_entry_set_field_label(e, &field, str("Wi-Fi")) == PM_OK);
+    REQUIRE(pm_entry_add_otp(e, Pass("GEZDGNBVGY3TQOJQ"), &otp) == PM_OK);
+
+    REQUIRE(pm_template_new_from_entry(e, t.out()) == PM_OK);
+    CHECK((text(pm_entry_title(t)) == "Office" && text(pm_entry_type(t)) == "template"));
+    CHECK((pm_entry_username_count(t) == 0 && pm_entry_tag_count(t) == 1));
+    REQUIRE(pm_entry_field_count(t) == 1); // not the 2FA code
+    pm_field_info info{};
+    REQUIRE(pm_entry_field_info(t, 0, &info) == PM_OK);
+    CHECK((text(info.label) == "Wi-Fi" && info.is_secret));
+    const pm_id in_template = info.id;
+    Secret value;
+    REQUIRE(pm_entry_get_field(t, &in_template, value.out()) == PM_OK);
+    CHECK(text(value).empty());
+    REQUIRE(pm_entry_set_field(t, &in_template, Pass("default")) == PM_OK);
+    REQUIRE(pm_entry_save(t) == PM_OK);
+
+    const pm_id id = pm_entry_id(t);
+    REQUIRE(pm_entry_new_from_template(d.vault, &id, made.out()) == PM_OK);
+    CHECK((text(pm_entry_type(made)) == "login" && pm_entry_title(made).len == 0 && text(pm_entry_tag(made, 0)) == "network"));
+    REQUIRE(pm_entry_field_info(made, 0, &info) == PM_OK);
+    CHECK((text(info.label) == "Wi-Fi" && !same(info.id, in_template)));
+    REQUIRE(pm_entry_get_field(made, &info.id, value.out()) == PM_OK);
+    CHECK(text(value) == "default");
+
+    List list;
+    REQUIRE(pm_vault_list(d.vault, list.out()) == PM_OK);
+    CHECK(pm_list_count(list) == 0);
+    REQUIRE(pm_vault_list_templates(d.vault, list.out()) == PM_OK);
+    CHECK(pm_list_count(list) == 1);
+    REQUIRE(pm_vault_trash_entry(d.vault, &id) == PM_OK);
+    CHECK(pm_entry_new_from_template(d.vault, &id, made.out()) == PM_ERR_NOT_FOUND);
+    REQUIRE(pm_vault_list_trash(d.vault, list.out()) == PM_OK);
+    CHECK(pm_list_count(list) == 1); // so it can be restored
+}
+
 TEST_CASE("C API: passphrases have the right number of words and don't repeat")
 {
     std::set<std::string> seen;

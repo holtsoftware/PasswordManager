@@ -7,7 +7,7 @@ import io.github.holtsoftware.passwordmanager
 Kirigami.ApplicationWindow {
     id: root
 
-    width: Kirigami.Units.gridUnit * 50
+    width: Kirigami.Units.gridUnit * 60
     height: Kirigami.Units.gridUnit * 34
     minimumWidth: Kirigami.Units.gridUnit * 18
     minimumHeight: Kirigami.Units.gridUnit * 20
@@ -20,10 +20,21 @@ Kirigami.ApplicationWindow {
     onWantedChanged: showWanted()
     Component.onCompleted: showWanted()
 
+    globalDrawer: CategoryDrawer {
+        objectName: "categories"
+        // Beside the list if there is room for it, or else over it.
+        modal: root.width < Kirigami.Units.gridUnit * 46
+        handleVisible: root.wanted === "EntriesPage"
+        onModalChanged: root.showDrawer()
+        onOpened: if (root.wanted !== "EntriesPage") close()
+    }
+    function showDrawer() { globalDrawer.drawerOpen = wanted === "EntriesPage" && !globalDrawer.modal; }
+
     function showWanted() {
         if (shown === wanted)
             return;
         shown = wanted;
+        showDrawer();
         unsavedDialog.close();
         pageStack.clear();
         pageStack.push(Qt.resolvedUrl(wanted + ".qml"));

@@ -4,13 +4,14 @@
 
 int EntryModel::rowCount(const QModelIndex& parent) const
 {
-    return parent.isValid() ? 0 : static_cast<int>(pm_list_count(list_.get()));
+    return parent.isValid() ? 0 : static_cast<int>(rows_.size());
 }
 
 QVariant EntryModel::data(const QModelIndex& index, int role) const
 {
     pm_summary s;
-    if (!index.isValid() || pm_list_get(list_.get(), static_cast<size_t>(index.row()), &s) != PM_OK)
+    if (!index.isValid() || static_cast<size_t>(index.row()) >= rows_.size()
+        || pm_list_get(list_.get(), rows_[static_cast<size_t>(index.row())], &s) != PM_OK)
         return {};
     switch (role) {
     case IdRole: return pmx::toHex(s.id);
@@ -28,10 +29,15 @@ QHash<int, QByteArray> EntryModel::roleNames() const
     return {{IdRole, "entryId"}, {TitleRole, "title"}, {UsernameRole, "username"}, {UrlRole, "url"}, {ModifiedRole, "modified"}};
 }
 
-void EntryModel::setList(pmx::List list)
+void EntryModel::setList(pmx::List list, const std::function<bool(const pm_summary&)>& keep)
 {
     beginResetModel();
     list_ = std::move(list);
+    rows_.clear();
+    pm_summary s;
+    for (size_t i = 0; pm_list_get(list_.get(), i, &s) == PM_OK; ++i)
+        if (!keep || keep(s))
+            rows_.push_back(i);
     endResetModel();
     Q_EMIT countChanged();
 }

@@ -6,7 +6,8 @@ import io.github.holtsoftware.passwordmanager
 
 Kirigami.ScrollablePage {
     id: page
-    title: Vault.name
+    title: Vault.category === "none" ? qsTr("No category")
+        : Vault.categories.find(c => c.categoryId === Vault.category)?.name ?? Vault.name
 
     function open(editor) {
         if (!editor)
@@ -21,12 +22,35 @@ Kirigami.ScrollablePage {
         });
     }
 
+    function add(templateId) {
+        list.currentIndex = -1;
+        open(templateId === "" ? Vault.newEntry() : Vault.newFromTemplate(templateId));
+    }
+    Shortcut { sequences: [StandardKey.New]; onActivated: page.add("") }
+    Component {
+        id: addFrom
+        Kirigami.Action {
+            property string templateId: ""
+            onTriggered: page.add(templateId)
+        }
+    }
+    function fillAddMenu() {
+        const old = Array.from(addAction.children);
+        addAction.children = Vault.templates.length === 0 ? []
+            : [addFrom.createObject(page, { text: qsTr("Login"), "icon.name": "password-generate" })].concat(Vault.templates.map(
+                t => addFrom.createObject(page, { text: t.title, templateId: t.entryId, "icon.name": "document-new-from-template" })));
+        old.forEach(a => a.destroy());
+    }
+    Component.onCompleted: fillAddMenu()
+    Connections { target: Vault; function onTemplatesChanged() { page.fillAddMenu(); } }
+
     actions: [
         Kirigami.Action {
+            id: addAction
+            objectName: "add"
             icon.name: "list-add"
             text: qsTr("Add")
-            shortcut: StandardKey.New
-            onTriggered: { list.currentIndex = -1; page.open(Vault.newEntry()); }
+            onTriggered: if (children.length === 0) page.add("") // with templates, this opens a menu
         },
         Kirigami.Action {
             icon.name: "lock"
@@ -52,6 +76,12 @@ Kirigami.ScrollablePage {
             text: qsTr("Vaults…")
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: applicationWindow().showVaults()
+        },
+        Kirigami.Action {
+            icon.name: "document-new-from-template"
+            text: qsTr("Templates")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.show("TemplatesPage.qml")
         },
         Kirigami.Action {
             icon.name: "user-trash"
@@ -196,8 +226,8 @@ Kirigami.ScrollablePage {
             width: parent.width - Kirigami.Units.gridUnit * 2
             visible: list.count === 0
             icon.name: Vault.searchText !== "" ? "search" : "lock"
-            text: Vault.searchText !== "" ? qsTr("Nothing found") : qsTr("No entries yet")
-            explanation: Vault.searchText !== "" ? "" : qsTr("Choose Add to save your first login.")
+            text: Vault.searchText !== "" ? qsTr("Nothing found") : Vault.category !== "" ? qsTr("Nothing in this category") : qsTr("No entries yet")
+            explanation: Vault.searchText !== "" || Vault.category !== "" ? "" : qsTr("Choose Add to save your first login.")
         }
     }
 }

@@ -18,6 +18,9 @@ qt_add_qml_module(pmapp
         src/vaultcontroller.cpp src/vaultcontroller.h
     QML_FILES
         qml/BrowserDialog.qml
+        qml/CategoryBox.qml
+        qml/CategoryDialog.qml
+        qml/CategoryDrawer.qml
         qml/EntriesPage.qml
         qml/EntryPage.qml
         qml/GeneratorDialog.qml
@@ -25,6 +28,7 @@ qt_add_qml_module(pmapp
         qml/Main.qml
         qml/RecoveryPage.qml
         qml/SetupPage.qml
+        qml/TemplatesPage.qml
         qml/TrashPage.qml
         qml/UnlockPage.qml)
 if(NOT ANDROID AND NOT IOS)

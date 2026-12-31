@@ -7,7 +7,8 @@
 using namespace Qt::StringLiterals;
 using namespace pmx;
 
-EntryEditor::EntryEditor(VaultController* controller, pmx::Entry entry) : controller_(controller), entry_(std::move(entry))
+EntryEditor::EntryEditor(VaultController* controller, pmx::Entry entry) : controller_(controller), entry_(std::move(entry)),
+      isTemplate_(toQString(pm_entry_type(entry_.get())) == u"template")
 {
     // An entry keeps its vault's files in use, and QML can take a while to delete this object.
     connect(controller, &VaultController::closing, this, [this] { entry_.reset(); });
@@ -62,6 +63,20 @@ QStringList EntryEditor::tags() const { return list(pm_entry_tag_count, pm_entry
 void EntryEditor::setUsernames(const QStringList& items) { if (items != usernames()) setList(pm_entry_set_usernames, items); }
 void EntryEditor::setUrls(const QStringList& items) { if (items != urls()) setList(pm_entry_set_urls, items); }
 void EntryEditor::setTags(const QStringList& items) { if (items != tags()) setList(pm_entry_set_tags, items); }
+
+QString EntryEditor::category() const
+{
+    pm_id id{};
+    pm_entry_category(entry_.get(), &id);
+    return id == pm_id{} ? QString() : toHex(id);
+}
+
+void EntryEditor::setCategory(const QString& category)
+{
+    const pm_id id = category.isEmpty() ? pm_id{} : fromHex(category);
+    if (category != this->category() && check(pm_entry_set_category(entry_.get(), &id)))
+        touched();
+}
 
 QVariantList EntryEditor::fields() const
 {

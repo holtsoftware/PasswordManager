@@ -1,6 +1,7 @@
 #include "vaultcontroller.h"
 #include "keyseal.h"
 
+#include <QHash>
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QDir>
@@ -15,6 +16,8 @@
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <chrono>
+#include <functional>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
@@ -568,6 +571,12 @@ void VaultController::lock()
     clipboard_.clearSecret();
     entries_.setList({});
     trash_.setList({});
+    categories_.clear();
+    categoryTotals_.clear();
+    templates_.clear();
+    Q_EMIT categoriesChanged();
+    Q_EMIT templatesChanged();
+    setCategory({});
     import_.reset();
     closeRecoveryKey();
     setSearchText({});
@@ -1012,10 +1021,112 @@ bool VaultController::deleteImportFile()
 void VaultController::refresh()
 {
     List list, trash;
+    loadCategories();
     pm_vault_search(vault_.get(), Text(searchText_), 0, out(list));
     pm_vault_list_trash(vault_.get(), out(trash));
-    entries_.setList(std::move(list));
+    if (category_.isEmpty() || !searchText_.trimmed().isEmpty()) { // a search looks everywhere
+        entries_.setList(std::move(list));
+    } else {
+        QStringList shown{category_ == u"none" ? QString() : category_}; // and those inside of it
+        for (const auto& c : std::as_const(categories_))
+            if (c.toMap()[u"parents"_s].toStringList().contains(category_))
+                shown << c.toMap()[u"categoryId"_s].toString();
+        entries_.setList(std::move(list), [&](const pm_summary& s) {
+            return shown.contains(s.category == pm_id{} ? QString() : toHex(s.category));
+        });
+    }
     trash_.setList(std::move(trash));
+}
+
+void VaultController::loadCategories()
+{
+    struct Node { QString id, name; };
+    QHash<QString, QList<Node>> inside; // by the category around them, in order of name
+    QHash<QString, int> counts;         // items directly in each
+    QVariantList templates;
+    List categories, templateList, all;
+    pm_vault_list_categories(vault_.get(), out(categories));
+    pm_vault_list_templates(vault_.get(), out(templateList));
+    pm_vault_list(vault_.get(), out(all));
+    const auto parent = [](const pm_summary& s) { return s.category == pm_id{} ? QString() : toHex(s.category); };
+    pm_summary s;
+    for (size_t i = 0; pm_list_get(categories.get(), i, &s) == PM_OK; ++i)
+        inside[parent(s)] << Node{toHex(s.id), toQString(s.title)};
+    for (size_t i = 0; pm_list_get(templateList.get(), i, &s) == PM_OK; ++i)
+        templates << QVariantMap{{u"entryId"_s, toHex(s.id)}, {u"title"_s, toQString(s.title)}};
+    for (size_t i = 0; pm_list_get(all.get(), i, &s) == PM_OK; ++i)
+        ++counts[parent(s)];
+
+    QVariantList tree;
+    const std::function<int(const QString&, const QStringList&, const QString&)> add = [&](const QString& in, const QStringList& parents, const QString& path) {
+        int total = 0;
+        for (const Node& n : inside.value(in)) {
+            const qsizetype row = tree.size();
+            const QString ownPath = path + n.name;
+            tree << QVariant();
+            const int count = counts.value(n.id) + add(n.id, parents + QStringList{n.id}, ownPath + u" / "_s);
+            tree[row] = QVariantMap{{u"categoryId"_s, n.id}, {u"name"_s, n.name}, {u"path"_s, ownPath}, {u"parents"_s, parents},
+                                    {u"count"_s, count}, {u"hasChildren"_s, inside.contains(n.id)}};
+            total += count;
+        }
+        return total;
+    };
+    add({}, {}, {});
+    const QVariantMap totals{{u"all"_s, static_cast<int>(pm_list_count(all.get()))}, {u"none"_s, counts.value(QString())}};
+
+    // Only when something changed, as each signal makes the lists again.
+    if (templates != templates_) {
+        templates_ = templates;
+        Q_EMIT templatesChanged();
+    }
+    if (tree != categories_ || totals != categoryTotals_) {
+        categories_ = tree;
+        categoryTotals_ = totals;
+        Q_EMIT categoriesChanged();
+    }
+    const bool exists = category_.isEmpty() || (category_ == u"none" && !categories_.isEmpty())
+        || std::ranges::any_of(categories_, [&](const QVariant& c) { return c.toMap()[u"categoryId"_s] == category_; });
+    if (!exists) {
+        category_.clear();
+        Q_EMIT categoryChanged();
+    }
+}
+
+void VaultController::setCategory(const QString& id)
+{
+    if (category_ == id)
+        return;
+    category_ = id;
+    Q_EMIT categoryChanged();
+    if (status_ == Unlocked)
+        refresh();
+}
+
+bool VaultController::saveCategory(const QString& id, const QString& name, const QString& parent)
+{
+    pmx::Entry entry;
+    const pm_id own = fromHex(id), in = parent.isEmpty() ? pm_id{} : fromHex(parent);
+    pm_status s = id.isEmpty() ? pm_entry_new(vault_.get(), Text(u"category"_s), out(entry)) : pm_entry_load(vault_.get(), &own, out(entry));
+    if (s == PM_OK)
+        s = pm_entry_set_title(entry.get(), Text(name.trimmed()));
+    if (s == PM_OK)
+        s = pm_entry_set_category(entry.get(), &in);
+    if (s == PM_OK)
+        s = pm_entry_save(entry.get());
+    if (s != PM_OK) {
+        reportError(s);
+        return false;
+    }
+    entriesChanged();
+    return true;
+}
+
+void VaultController::removeCategory(const QString& hex)
+{
+    const pm_id id = fromHex(hex);
+    if (const pm_status s = pm_vault_remove_category(vault_.get(), &id); s != PM_OK)
+        reportError(s);
+    entriesChanged();
 }
 
 void VaultController::setSearchText(const QString& text)
@@ -1034,10 +1145,8 @@ void VaultController::entriesChanged()
     syncSoon_.start();
 }
 
-EntryEditor* VaultController::newEntry()
+EntryEditor* VaultController::makeEditor(pm_status status, pmx::Entry entry)
 {
-    pmx::Entry entry;
-    const pm_status status = pm_entry_new(vault_.get(), Text(u"login"_s), out(entry));
     if (status != PM_OK) {
         reportError(status);
         return nullptr;
@@ -1047,18 +1156,45 @@ EntryEditor* VaultController::newEntry()
     return editor;
 }
 
+EntryEditor* VaultController::newEntry()
+{
+    pmx::Entry entry;
+    const pm_status status = pm_entry_new(vault_.get(), Text(u"login"_s), out(entry));
+    if (status == PM_OK && !category_.isEmpty() && category_ != u"none") {
+        const pm_id id = fromHex(category_);
+        pm_entry_set_category(entry.get(), &id);
+    }
+    return makeEditor(status, std::move(entry));
+}
+
+EntryEditor* VaultController::newFromTemplate(const QString& hex)
+{
+    const pm_id id = fromHex(hex);
+    pmx::Entry entry;
+    const pm_status status = pm_entry_new_from_template(vault_.get(), &id, out(entry));
+    return makeEditor(status, std::move(entry));
+}
+
+EntryEditor* VaultController::newTemplate()
+{
+    pmx::Entry entry;
+    const pm_status status = pm_entry_new(vault_.get(), Text(u"template"_s), out(entry));
+    return makeEditor(status, std::move(entry));
+}
+
+EntryEditor* VaultController::templateFrom(EntryEditor* from)
+{
+    pmx::Entry entry;
+    const pm_status status = pm_template_new_from_entry(from ? from->handle() : nullptr, out(entry));
+    return makeEditor(status, std::move(entry));
+}
+
 EntryEditor* VaultController::openEntry(const QString& hex)
 {
     const pm_id id = fromHex(hex);
     pmx::Entry entry;
     const pm_status status = pm_entry_load(vault_.get(), &id, out(entry));
-    if (status != PM_OK) {
-        reportError(status);
-        return nullptr;
-    }
-    auto* editor = new EntryEditor(this, std::move(entry));
-    QJSEngine::setObjectOwnership(editor, QJSEngine::JavaScriptOwnership);
-    return editor;
+    return makeEditor(status, std::move(entry));
 }
 
 void VaultController::trashEntry(const QString& hex)

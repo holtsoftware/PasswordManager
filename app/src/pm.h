@@ -3,9 +3,12 @@
 
 #include <QByteArray>
 #include <QString>
+#include <algorithm>
 #include <memory>
 
 // Thin C++ wrapper around the C API.
+inline bool operator==(const pm_id& a, const pm_id& b) { return std::equal(a.bytes, a.bytes + sizeof a.bytes, b.bytes); }
+
 namespace pmx {
 
 template <auto Free>

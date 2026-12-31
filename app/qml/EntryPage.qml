@@ -22,7 +22,7 @@ Kirigami.ScrollablePage {
             editor.reload();
         });
     }
-    title: editor.isNew ? qsTr("New login") : editor.title
+    title: editor.isNew ? (editor.isTemplate ? qsTr("New template") : qsTr("New login")) : editor.title
 
     function label(field) {
         if (field.label !== "")
@@ -47,17 +47,18 @@ Kirigami.ScrollablePage {
         editor.urls = urls;
         editor.tags = tags;
     }
-    // A new entry counts as untouched until something is typed or its generated password is used.
-    property string generated: ""
+    // A new entry counts as untouched until it differs from how it started, or its generated password is used.
+    property string initial: ""
     property bool used: false
+    function snapshot() {
+        return JSON.stringify([editor.title, editor.usernames, editor.urls, editor.tags, editor.category,
+            editor.fields.map(f => [f.fieldId, f.label, editor.value(f.fieldId)])]);
+    }
     function hasUnsavedChanges() {
         if (!editing)
             return false;
         apply();
-        if (!editor.modified)
-            return false;
-        return !editor.isNew || used || editor.title !== "" || editor.usernames.length > 0 || editor.urls.length > 0 || editor.tags.length > 0
-            || editor.fields.length !== 1 || editor.value(editor.fields[0].fieldId) !== generated;
+        return editor.isNew ? used || snapshot() !== initial : editor.modified;
     }
     function save() {
         apply();
@@ -74,7 +75,7 @@ Kirigami.ScrollablePage {
             if (!page.hasUnsavedChanges())
                 return;
             if (page.editor.title === "")
-                page.editor.title = qsTr("Unsaved login");
+                page.editor.title = page.editor.isTemplate ? qsTr("Unsaved template") : qsTr("Unsaved login");
             page.editor.save();
         }
     }
@@ -82,13 +83,11 @@ Kirigami.ScrollablePage {
         event.accepted = true;
         applicationWindow().leave(() => pageStack.pop());
     }
-    readonly property bool hasPassword: editor.fields.some(f => f.kind === "password")
     Component.onCompleted: {
-        if (editor.isNew && !hasPassword) {
-            generated = Vault.generate(Vault.generatorOptions()).password;
-            editor.addField("password", generated, true);
-        }
         if (editor.isNew) {
+            if (!editor.isTemplate && editor.fields.length === 0)
+                editor.addField("password", Vault.generate(Vault.generatorOptions()).password, true);
+            initial = snapshot();
             editing = true;
             titleField.forceActiveFocus();
         }
@@ -115,7 +114,7 @@ Kirigami.ScrollablePage {
             visible: page.editing
             Kirigami.Action { text: qsTr("Text…"); icon.name: "edit-rename"; onTriggered: nameDialog.add("text", false) }
             Kirigami.Action { text: qsTr("Password…"); icon.name: "password-generate"; onTriggered: nameDialog.add("password", true) }
-            Kirigami.Action { text: qsTr("2FA code…"); icon.name: "clock"; onTriggered: otpDialog.open() }
+            Kirigami.Action { text: qsTr("2FA code…"); icon.name: "clock"; visible: !page.editor.isTemplate; onTriggered: otpDialog.open() }
             Kirigami.Action { text: qsTr("Notes"); icon.name: "note"; onTriggered: { page.apply(); page.editor.addField("note", "", false); } }
             Kirigami.Action { text: qsTr("Recovery codes"); icon.name: "view-list-text"; onTriggered: { page.apply(); page.editor.addField("recovery_codes", "", true); } }
         },
@@ -124,6 +123,13 @@ Kirigami.ScrollablePage {
             text: qsTr("Cancel")
             visible: page.editing
             onTriggered: page.cancel()
+        },
+        Kirigami.Action {
+            icon.name: "document-new-from-template"
+            text: qsTr("Save as template…")
+            visible: !page.editing && !page.editor.isTemplate
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.saveAsTemplate()
         },
         Kirigami.Action {
             icon.name: "view-history"
@@ -168,7 +174,6 @@ Kirigami.ScrollablePage {
         onOpened: nameField.forceActiveFocus()
         onAccepted: {
             page.apply();
-            page.used = true;
             if (fieldId === "")
                 page.editor.addField(kind, "", secret, nameField.text.trim());
             else
@@ -185,9 +190,13 @@ Kirigami.ScrollablePage {
         id: generatorDialog
         property string fieldId: ""
         onUsed: password => {
-            page.used = true;
             page.editor.setValue(fieldId, password);
         }
+    }
+    function saveAsTemplate() {
+        const made = Vault.templateFrom(editor);
+        if (made)
+            pageStack.replace(Qt.resolvedUrl("EntryPage.qml"), { editor: made, used: true });
     }
     // One for all fields: a change makes the form again, which would remove a menu inside of it.
     Controls.Menu {
@@ -197,7 +206,6 @@ Kirigami.ScrollablePage {
         property int index: 0
         function move(by) {
             page.apply();
-            page.used = true;
             page.editor.moveField(field.fieldId, index + by);
         }
         Controls.MenuItem { objectName: "rename"; text: qsTr("Rename…"); icon.name: "edit-rename"; onTriggered: nameDialog.rename(fieldMenu.field) }
@@ -214,7 +222,7 @@ Kirigami.ScrollablePage {
             objectName: "remove"
             text: qsTr("Remove")
             icon.name: "edit-delete-remove"
-            onTriggered: { page.apply(); page.used = true; page.editor.removeField(fieldMenu.field.fieldId); }
+            onTriggered: { page.apply(); page.editor.removeField(fieldMenu.field.fieldId); }
         }
     }
 
@@ -294,8 +302,12 @@ Kirigami.ScrollablePage {
 
     Kirigami.FormLayout {
         ReadOnlyRow {
-            Kirigami.FormData.label: qsTr("Title:")
+            Kirigami.FormData.label: page.editor.isTemplate ? qsTr("Template name:") : qsTr("Title:")
             value: page.editor.title
+        }
+        ReadOnlyRow {
+            Kirigami.FormData.label: qsTr("Category:")
+            value: Vault.categories.find(c => c.categoryId === page.editor.category)?.path ?? ""
         }
         // Each username and website has its own row, so that each can be copied.
         Repeater {
@@ -326,9 +338,21 @@ Kirigami.ScrollablePage {
             id: titleField
             visible: page.editing
             objectName: "title"
-            Kirigami.FormData.label: qsTr("Title:")
+            Kirigami.FormData.label: page.editor.isTemplate ? qsTr("Template name:") : qsTr("Title:")
             Layout.fillWidth: true
             text: page.editor.title
+        }
+        CategoryBox {
+            objectName: "category"
+            visible: page.editing && Vault.categories.length > 0
+            Kirigami.FormData.label: qsTr("Category:")
+            Layout.fillWidth: true
+            categoryId: page.editor.category
+            onChosen: id => {
+                page.apply();
+                page.editor.category = id;
+                categoryId = Qt.binding(() => page.editor.category);
+            }
         }
         RowLayout {
             visible: page.editing

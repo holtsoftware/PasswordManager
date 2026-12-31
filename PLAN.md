@@ -203,6 +203,18 @@ history   older versions of the entry                          layer 2, AES-256-
 - Recovery codes are a normal secret field.
 - Tell users that keeping passwords and 2FA codes together means anyone who opens the vault has both.
 
+### Categories and templates
+
+- Each item is in one category or none, and categories can be inside others. Tags stay for anything that
+  cuts across them.
+- Categories and templates are entry files too, with their own type. They sync, merge and keep a history
+  like the rest, and renaming or moving a category only changes one file.
+- An item keeps the ID of its category. If that category is gone, the item has none.
+- If two devices each move one category into the other, the one with the lowest ID goes to the top.
+- Removing a category moves what is in it to the category around it. No items are deleted.
+- A template has fields, tags, a category and optional default values. Making one from an item leaves out
+  the item's values, 2FA codes and passkeys. Changing a template doesn't change items made from it.
+
 ### Trash bin
 
 - Deleting an entry keeps its contents and history, so it can be restored. Restoring is a normal edit

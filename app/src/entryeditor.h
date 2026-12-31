@@ -19,6 +19,8 @@ class EntryEditor : public QObject {
     Q_PROPERTY(QStringList usernames READ usernames WRITE setUsernames NOTIFY changed)
     Q_PROPERTY(QStringList urls READ urls WRITE setUrls NOTIFY changed)
     Q_PROPERTY(QStringList tags READ tags WRITE setTags NOTIFY changed)
+    Q_PROPERTY(QString category READ category WRITE setCategory NOTIFY changed) // empty for none
+    Q_PROPERTY(bool isTemplate READ isTemplate CONSTANT)
     Q_PROPERTY(QVariantList fields READ fields NOTIFY changed) // {fieldId, kind, label, secret}
     Q_PROPERTY(QVariantList history READ history NOTIFY changed) // {index, modified, title}
     Q_PROPERTY(bool modified READ isModified NOTIFY modifiedChanged)
@@ -36,6 +38,10 @@ public:
     void setUrls(const QStringList& items);
     QStringList tags() const;
     void setTags(const QStringList& items);
+    QString category() const;
+    void setCategory(const QString& id);
+    bool isTemplate() const { return isTemplate_; }
+    const pm_entry* handle() const { return entry_.get(); }
     QVariantList fields() const;
     QVariantList history() const;
 
@@ -67,4 +73,5 @@ private:
     VaultController* controller_;
     pmx::Entry entry_;
     bool modified_ = false;
+    bool isTemplate_;
 };

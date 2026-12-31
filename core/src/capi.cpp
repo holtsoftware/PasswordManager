@@ -9,6 +9,8 @@
 #include "vault.hpp"
 
 #include <algorithm>
+#include <set>
+#include <map>
 #include <chrono>
 #include <memory>
 #include <new>
@@ -226,13 +228,36 @@ std::vector<std::string> texts(const pm_str* items, std::size_t count)
 
 pm_str at(const std::vector<std::string>& items, std::size_t i) { return i < items.size() ? str(items[i]) : pm_str{nullptr, 0}; }
 
+// The category that something is in, or all zero: another device may have removed it in the meantime.
+Id category_of(const std::map<Id, Info>& all, const Info& info)
+{
+    const auto it = all.find(info.category);
+    return it != all.end() && it->second.type == category_type && it->second.version.state == State::Active ? it->first : Id{};
+}
+// Two devices can each move one category into the other. The same one ends up on top everywhere.
+bool breaks_loop(const std::map<Id, Info>& all, const Id& id)
+{
+    std::set<Id> seen;
+    Id lowest = id;
+    for (Id up = category_of(all, all.at(id)); up != Id{} && seen.insert(up).second; up = category_of(all, all.at(up))) {
+        if (up == id)
+            return lowest == id;
+        lowest = std::min(lowest, up);
+    }
+    return false;
+}
+
 template <class Keep>
 std::unique_ptr<pm_list> list_where(const pm_vault* v, Keep&& keep)
 {
     auto out = std::make_unique<pm_list>();
-    for (auto& [id, info] : v->impl->infos())
-        if (keep(info))
-            out->items.push_back({id, info});
+    const auto all = v->impl->infos();
+    for (const auto& [id, info] : all)
+        if (keep(info)) {
+            Info copy = info;
+            copy.category = info.type == category_type && breaks_loop(all, id) ? Id{} : category_of(all, info);
+            out->items.push_back({id, std::move(copy)});
+        }
     return out;
 }
 
@@ -248,6 +273,8 @@ void sort_by_title(pm_list& list)
 }
 
 bool active(const Info& i) { return i.version.state == State::Active; }
+bool active_item(const Info& i) { return active(i) && is_item(i); }
+bool active_template(const Info& i) { return active(i) && i.type == template_type; }
 
 crypto::View view(pm_bytes b)
 {
@@ -480,7 +507,7 @@ pm_status pm_vault_list(pm_vault* v, pm_list** out)
 {
     return guard([&] {
         need_all(v, out);
-        auto list = list_where(v, active);
+        auto list = list_where(v, active_item);
         sort_by_title(*list);
         *out = list.release();
     });
@@ -489,7 +516,7 @@ pm_status pm_vault_list_trash(pm_vault* v, pm_list** out)
 {
     return guard([&] {
         need_all(v, out);
-        auto list = list_where(v, [](const Info& i) { return i.version.state == State::Deleted; });
+        auto list = list_where(v, [](const Info& i) { return i.version.state == State::Deleted && i.type != category_type; });
         std::ranges::stable_sort(list->items, [](const auto& a, const auto& b) { return a.info.version > b.info.version; });
         *out = list.release();
     });
@@ -499,7 +526,7 @@ pm_status pm_vault_search(pm_vault* v, pm_str query, size_t max, pm_list** out)
     return guard([&] {
         need_all(v, out);
         const std::string q = text(query);
-        auto list = list_where(v, active);
+        auto list = list_where(v, active_item);
         sort_by_title(*list);
         if (q.find_first_not_of(' ') != q.npos) {
             std::vector<std::pair<int, pm_list::Item>> scored;
@@ -522,10 +549,47 @@ pm_status pm_vault_find_for_url(pm_vault* v, pm_str url, pm_list** out)
         need_all(v, out);
         const std::string page = text(url);
         auto list = list_where(v, [&](const Info& i) {
-            return active(i) && std::ranges::any_of(i.urls, [&](const auto& u) { return url_matches(u, page); });
+            return active_item(i) && std::ranges::any_of(i.urls, [&](const auto& u) { return url_matches(u, page); });
         });
         sort_by_title(*list);
         *out = list.release();
+    });
+}
+pm_status pm_vault_list_categories(pm_vault* v, pm_list** out)
+{
+    return guard([&] {
+        need_all(v, out);
+        auto list = list_where(v, [](const Info& i) { return active(i) && i.type == category_type; });
+        sort_by_title(*list);
+        *out = list.release();
+    });
+}
+pm_status pm_vault_list_templates(pm_vault* v, pm_list** out)
+{
+    return guard([&] {
+        need_all(v, out);
+        auto list = list_where(v, active_template);
+        sort_by_title(*list);
+        *out = list.release();
+    });
+}
+pm_status pm_vault_remove_category(pm_vault* v, const pm_id* id)
+{
+    return guard([&] {
+        need_all(v, id);
+        const auto all = v->impl->infos();
+        const auto it = all.find(to_id(*id));
+        if (it == all.end() || !active(it->second) || it->second.type != category_type)
+            throw Error(PM_ERR_NOT_FOUND);
+        const Id up = breaks_loop(all, it->first) ? Id{} : category_of(all, it->second);
+        // Last, so that nothing is left without a category if this stops halfway.
+        for (const auto& [other, info] : all)
+            if (active(info) && info.category == it->first && other != it->first) {
+                Entry e = v->impl->load(other);
+                e.info.category = up;
+                v->impl->save(other, std::move(e));
+            }
+        v->impl->trash(it->first);
     });
 }
 size_t pm_list_count(const pm_list* l) { return l ? l->items.size() : 0; }
@@ -535,7 +599,7 @@ pm_status pm_list_get(const pm_list* l, size_t i, pm_summary* out)
         need_all(l, out);
         need(i < l->items.size());
         const auto& [id, info] = l->items[i];
-        *out = {from_id(id), str(info.type), str(info.title), at(info.usernames, 0), at(info.urls, 0), info.version.modified};
+        *out = {from_id(id), str(info.type), str(info.title), at(info.usernames, 0), at(info.urls, 0), from_id(info.category), info.version.modified};
     });
 }
 void pm_list_free(pm_list* l) { delete l; }
@@ -549,6 +613,70 @@ pm_status pm_entry_new(pm_vault* v, pm_str type, pm_entry** out)
         Entry e;
         e.info.type = text(type);
         *out = make_entry(v->impl, random_id(), std::move(e)).release();
+    });
+}
+pm_status pm_entry_new_from_template(pm_vault* v, const pm_id* id, pm_entry** out)
+{
+    return guard([&] {
+        need_all(v, id, out);
+        const Entry from = v->impl->load(to_id(*id));
+        if (!active_template(from.info))
+            throw Error(PM_ERR_NOT_FOUND);
+        Entry e;
+        e.info.type = "login";
+        e.info.usernames = from.info.usernames;
+        e.info.urls = from.info.urls;
+        e.info.tags = from.info.tags;
+        e.info.category = category_of(v->impl->infos(), from.info);
+        auto fields = decode_fields(v->impl->open_fields(to_id(*id), from));
+        for (auto& f : fields)
+            f.id = random_id();
+        auto made = make_entry(v->impl, random_id(), std::move(e));
+        set_fields(made.get(), std::move(fields));
+        *out = made.release();
+    });
+}
+pm_status pm_template_new_from_entry(const pm_entry* e, pm_entry** out)
+{
+    return guard([&] {
+        need_all(e, out);
+        Entry t;
+        t.info.type = template_type;
+        t.info.title = e->entry.info.title;
+        t.info.tags = e->entry.info.tags;
+        t.info.category = category_of(e->vault->infos(), e->entry.info);
+        auto fields = e->fields; // these have no values
+        std::erase_if(fields, [](const Field& f) { return f.kind == "otp" || f.kind == "passkey"; });
+        for (auto& f : fields) {
+            f.id = random_id();
+            f.unknown.clear();
+        }
+        auto made = make_entry(e->vault, random_id(), std::move(t));
+        set_fields(made.get(), std::move(fields));
+        *out = made.release();
+    });
+}
+pm_status pm_entry_category(const pm_entry* e, pm_id* out)
+{
+    return guard([&] { need_all(e, out); *out = from_id(category_of(e->vault->infos(), e->entry.info)); });
+}
+pm_status pm_entry_set_category(pm_entry* e, const pm_id* category)
+{
+    return guard([&] {
+        need_editable(e);
+        const Id to = category ? to_id(*category) : Id{};
+        if (to != Id{}) {
+            const auto all = e->vault->infos();
+            Info wanted;
+            wanted.category = to;
+            if (category_of(all, wanted) == Id{})
+                throw Error(PM_ERR_NOT_FOUND);
+            std::set<Id> seen;
+            if (e->entry.info.type == category_type) // not into itself, or anything inside of it
+                for (Id up = to; up != Id{} && seen.insert(up).second; up = category_of(all, all.at(up)))
+                    need(up != e->id);
+        }
+        e->entry.info.category = to;
     });
 }
 pm_status pm_entry_load(pm_vault* v, const pm_id* id, pm_entry** out)
@@ -841,7 +969,7 @@ pm_status pm_import_read_enpass(pm_vault* v, pm_bytes json, pm_import** out)
         const auto& items = import->result.items;
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto same = [&](const Info& other) { return looks_same(items[i].info, other); };
-            const bool in_vault = std::ranges::any_of(existing, [&](const auto& e) { return active(e.second) && same(e.second); });
+            const bool in_vault = std::ranges::any_of(existing, [&](const auto& e) { return active_item(e.second) && same(e.second); });
             const bool in_file = std::any_of(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(i),
                                              [&](const Imported& e) { return !e.trashed && same(e.info); });
             import->duplicate.push_back(in_vault || in_file);

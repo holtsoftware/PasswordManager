@@ -91,6 +91,7 @@ void write_info(Writer& w, const Info& info)
     w.text("usernames"); write_list(w, info.usernames);
     w.text("urls"); write_list(w, info.urls);
     w.text("tags"); write_list(w, info.tags);
+    w.text("category"); w.bytes(info.category);
     w.text("passkeys"); write_list(w, info.passkeys);
 }
 
@@ -118,6 +119,8 @@ bool read_info(Reader& r, std::string_view key, Info& info)
         info.urls = read_list(r);
     } else if (key == "tags") {
         info.tags = read_list(r);
+    } else if (key == "category") {
+        info.category = read_id(r);
     } else if (key == "passkeys") {
         info.passkeys = read_list(r);
     } else {

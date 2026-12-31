@@ -15,6 +15,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QQmlListReference>
 #include <QRegularExpression>
 #include <QApplication>
 #include <QPrintDialog>
@@ -159,6 +160,93 @@ private Q_SLOTS:
         QSettings().setValue(u"generator/digits"_s, false);
         QCOMPARE(password(c->generatorOptions()).size(), 8);
         QSettings().remove(u"generator"_s);
+    }
+
+    void categoriesAndTemplates()
+    {
+        auto c = make();
+        c->createVault(u"Tree"_s, password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        const auto tree = [&] {
+            QStringList out;
+            for (const auto& v : c->categories())
+                out << v.toMap()[u"path"_s].toString() + u':' + v.toMap()[u"count"_s].toString();
+            return out.join(u',');
+        };
+        const auto idOf = [&](const QString& path) {
+            for (const auto& v : c->categories())
+                if (v.toMap()[u"path"_s] == path)
+                    return v.toMap()[u"categoryId"_s].toString();
+            return QString();
+        };
+        QVERIFY(c->saveCategory({}, u" Work "_s, {}));
+        QVERIFY(c->saveCategory({}, u"Home"_s, {}));
+        QVERIFY(c->saveCategory({}, u"Servers"_s, idOf(u"Work"_s)));
+        QCOMPARE(tree(), u"Home:0,Work:0,Work / Servers:0"_s);
+
+        // A new item starts in the category that is shown.
+        c->setCategory(idOf(u"Work / Servers"_s));
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        QCOMPARE(e->category(), c->category());
+        e->setTitle(u"Router"_s);
+        e->addField(u"text"_s, u"10.0.0.1"_s, false, u"Address"_s);
+        e->addField(u"password"_s, u"secret"_s, true);
+        QVERIFY(e->save());
+        std::unique_ptr<EntryEditor> loose(c->newEntry());
+        loose->setCategory({});
+        loose->setTitle(u"Loose"_s);
+        QVERIFY(loose->save());
+        QCOMPARE(tree(), u"Home:0,Work:1,Work / Servers:1"_s);
+        QCOMPARE(c->categoryTotals()[u"all"_s].toInt(), 2);
+        QCOMPARE(c->categoryTotals()[u"none"_s].toInt(), 1);
+
+        const auto shown = [&] {
+            QStringList out;
+            for (int i = 0; i < c->entries()->rowCount(); ++i)
+                out << c->entries()->index(i).data(EntryModel::TitleRole).toString();
+            return out.join(u',');
+        };
+        c->setCategory(idOf(u"Work"_s)); // with what is in the categories inside
+        QCOMPARE(shown(), u"Router"_s);
+        c->setSearchText(u"loose"_s); // a search looks everywhere
+        QCOMPARE(shown(), u"Loose"_s);
+        c->setSearchText({});
+        c->setCategory(u"none"_s);
+        QCOMPARE(shown(), u"Loose"_s);
+        c->setCategory(idOf(u"Home"_s));
+        QCOMPARE(shown(), QString());
+
+        // Renaming and moving a category doesn't touch what is in it.
+        QVERIFY(c->saveCategory(idOf(u"Work / Servers"_s), u"Machines"_s, idOf(u"Home"_s)));
+        QCOMPARE(tree(), u"Home:1,Home / Machines:1,Work:0"_s);
+        QVERIFY(!c->saveCategory(idOf(u"Home"_s), u"Home"_s, idOf(u"Home / Machines"_s)));
+        QVERIFY(!c->error().isEmpty());
+        c->clearError();
+        c->setCategory(idOf(u"Home / Machines"_s));
+        c->removeCategory(c->category());
+        QCOMPARE(c->category(), QString()); // the one that was shown is gone
+        QCOMPARE(tree(), u"Home:1,Work:0"_s);
+
+        // Templates.
+        std::unique_ptr<EntryEditor> t(c->templateFrom(std::unique_ptr<EntryEditor>(c->openEntry(e->entryId())).get()));
+        QVERIFY(t->isTemplate() && t->isNew());
+        QCOMPARE(t->fields().size(), 2);
+        for (const auto& f : t->fields())
+            QCOMPARE(t->value(f.toMap()[u"fieldId"_s].toString()), QString());
+        QVERIFY(t->save());
+        QCOMPARE(c->templates().size(), 1);
+        QCOMPARE(shown(), u"Loose,Router"_s); // it isn't an item
+        std::unique_ptr<EntryEditor> made(c->newFromTemplate(t->entryId()));
+        QVERIFY(!made->isTemplate());
+        QCOMPARE(made->category(), idOf(u"Home"_s));
+        QCOMPARE(made->fields().at(0).toMap()[u"label"_s].toString(), u"Address"_s);
+        c->trashEntry(t->entryId());
+        QVERIFY(c->templates().isEmpty());
+
+        c->lock();
+        QVERIFY(c->categories().isEmpty() && c->category().isEmpty());
+        e.reset(), loose.reset(), t.reset(), made.reset(), c.reset(); // they keep its files in use
+        cleanupTestCase(); // the other tests start without a vault
     }
 
     void createEditAndLock()
@@ -1194,6 +1282,33 @@ private Q_SLOTS:
                 QVERIFY(e->save());
             }
             shoot(w, u"entries"_s);
+            QVERIFY(c->saveCategory({}, u"Work"_s, {}));
+            const QString work = c->categories().at(0).toMap()[u"categoryId"_s].toString();
+            QVERIFY(c->saveCategory({}, u"Servers"_s, work));
+            QVERIFY(c->saveCategory({}, u"Banking"_s, {}));
+            {
+                std::unique_ptr<EntryEditor> t(c->newTemplate());
+                t->setTitle(u"Server"_s);
+                t->addField(u"text"_s, {}, false, u"Address"_s);
+                t->addField(u"password"_s, {}, true, u"Root password"_s);
+                t->setCategory(work);
+                QVERIFY(t->save());
+                auto* add = w->findChild<QObject*>(u"add"_s);
+                QVERIFY(add);
+                QCOMPARE(QQmlListReference(add, "children").count(), 2);
+                auto* fromTemplate = QQmlListReference(add, "children").at(1);
+                QCOMPARE(fromTemplate->property("text").toString(), u"Server"_s);
+                QMetaObject::invokeMethod(fromTemplate, "triggered", Q_ARG(QObject*, nullptr));
+                shoot(w, u"from-template"_s);
+                auto* categories = w->findChild<QObject*>(u"categories"_s);
+                QVERIFY(categories);
+                QMetaObject::invokeMethod(categories, "choose", Q_ARG(QVariant, work));
+                QCOMPARE(c->category(), work);
+                shoot(w, u"category"_s);
+                QMetaObject::invokeMethod(categories, "toggle", Q_ARG(QVariant, work));
+                QCOMPARE(categories->property("rows").toList().size(), 2);
+                QMetaObject::invokeMethod(categories, "choose", Q_ARG(QVariant, QString()));
+            }
             QVERIFY(QMetaObject::invokeMethod(w, "showVaults"));
             shoot(w, u"vaults"_s);
             QVERIFY(QMetaObject::invokeMethod(w->findChild<QObject*>(u"vaultsDialog"_s), "close"));
