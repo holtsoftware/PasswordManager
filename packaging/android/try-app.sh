@@ -9,6 +9,24 @@ adb logcat -c
 adb shell am start -W -n $app/org.qtproject.qt.android.bindings.QtActivity
 sleep 25
 adb exec-out screencap -p > "$2/start.png"
+
+# Creates a vault, by touch. The positions fit the Pixel 6's screen of 1080 x 2400.
+tap() { adb shell input tap "$1" "$2"; sleep 2; }
+type_in() { tap "$1" "$2"; adb shell input text "$3"; sleep 1; adb shell input keyevent BACK; sleep 2; } # Back closes the keyboard
+shot() { adb exec-out screencap -p > "$out/$1.png"; }
+out=$2
+type_in 480 1070 only-a-test-password
+type_in 480 1330 only-a-test-password
+shot filled
+tap 400 1630
+sleep 15
+shot created
+adb shell input keyevent SLEEP # the screen turns off, which has to lock the vault
+sleep 3
+adb shell input keyevent WAKEUP
+adb shell wm dismiss-keyguard
+sleep 4
+shot locked
 adb logcat -d > "$2/log.txt"
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
 adb shell pidof $app || { echo "The app isn't running"; exit 1; }

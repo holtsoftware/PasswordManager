@@ -318,7 +318,7 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
 | 4. Enpass import | Built. The format hasn't been checked against a real export |
 | 5. Windows | App and installer built by GitHub, and tests run there. Windows Hello, locking and the browser connection haven't been tried on a real PC. The installer isn't signed |
 | 6. OneDrive | Built. Tested only against a fake server. Needs a Microsoft client ID |
-| 7. Android | Started: GitHub builds the core library for Android and tests it in an emulator. No app yet |
+| 7. Android | Started: the core tests pass and the app starts in an emulator. Keystore and fingerprint unlock are written but not tried. No autofill or OneDrive yet |
 | 8. Passkeys and extension | Built for Linux, tested in Edge on a local page. Not tried in Firefox or on real sites |
 | 9. iOS | Not started |
 

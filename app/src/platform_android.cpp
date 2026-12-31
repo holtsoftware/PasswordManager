@@ -144,6 +144,7 @@ void setUpStyle()
     BreezeIcons::initIcons();
     QIcon::setThemeName(u"breeze"_s);
     QQuickStyle::setStyle(u"Material"_s);
+    qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#1d6fb8"); // the icon's blue
 }
 
 void watchScreenLock(QObject* context_, std::function<void()> locked)

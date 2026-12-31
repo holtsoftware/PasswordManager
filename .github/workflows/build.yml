@@ -195,6 +195,7 @@ jobs:
           arch: x86_64
           target: default
           profile: pixel_6
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
           script: packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots
       - uses: actions/upload-artifact@v7
         if: always()
