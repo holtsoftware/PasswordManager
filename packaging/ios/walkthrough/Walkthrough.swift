@@ -16,9 +16,18 @@ final class Walkthrough: XCTestCase {
     func element(_ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@ OR label BEGINSWITH[c] %@", text, text + ":")).firstMatch
     }
+    // The simulator can be very slow, so this waits for things to happen, as a person would.
+    func waitUntil(_ what: String, _ happened: () -> Bool) {
+        let end = Date().addingTimeInterval(60)
+        while !happened() {
+            if Date() > end { return XCTFail("Waited too long until \(what)") }
+            usleep(500_000)
+        }
+    }
     func tap(_ text: String, wait: TimeInterval = 15) {
         let e = element(text)
         XCTAssertTrue(e.waitForExistence(timeout: wait), "'\(text)' isn't on the screen")
+        waitUntil("'\(text)' can be used") { e.isEnabled }
         e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() // Qt's items don't always count as hittable
         sleep(1)
     }
@@ -47,7 +56,9 @@ final class Walkthrough: XCTestCase {
         } else {
             app.typeKey(.return, modifierFlags: [])
         }
-        sleep(2)
+        sleep(1)
+        waitUntil("the keyboard is gone") { !keysOnScreen }
+        sleep(1)
     }
     func showFace(matching: Bool) {
         let name = "com.apple.BiometricKit_Sim.pearl." + (matching ? "match" : "nomatch")
