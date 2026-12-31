@@ -85,7 +85,7 @@ std::uint64_t Reader::head(unsigned major)
 {
     const std::uint8_t first = take(1)[0];
     const unsigned info = first & 31u;
-    if (first >> 5 != major || info > 27)
+    if (static_cast<unsigned>(first >> 5) != major || info > 27)
         corrupt();
     if (info < 24)
         return info;
