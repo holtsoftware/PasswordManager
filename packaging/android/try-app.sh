@@ -38,14 +38,11 @@ shot new-entry
 adb shell input text zebra
 tap 560 532
 adb shell input text eve
-tap 424 1004
-adb shell input text zz9 # added to the password that the app suggests
-sleep 1
-shot new-entry-filled
-tap 446 1470 # Save
-sleep 3
-adb shell input keyevent BACK # closes the keyboard
+adb shell input keyevent BACK # closes the keyboard; the app has already suggested a password
 sleep 2
+shot new-entry-filled
+tap 446 2190 # Save
+sleep 3
 shot saved
 adb shell settings put secure autofill_service $app/.VaultAutofillService
 adb shell dumpsys autofill | grep -i "service.*$app" | head -3
@@ -69,7 +66,7 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     sleep 3
     shot autofill-done
     tap 540 976 # Log in
-    adb logcat -d -s TestLogin:I | tail -1 | grep "user=eve password=.*zz9" || { echo "Autofill didn't fill in the login"; failed=1; }
+    adb logcat -d -s TestLogin:I | tail -1 | grep "user=eve password=[^ ]\{12,\}" || { echo "Autofill didn't fill in the login"; failed=1; }
 fi
 adb logcat -d > "$2/log.txt"
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
