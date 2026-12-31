@@ -21,9 +21,9 @@ Copy-Item "$KfPrefix/bin/*.dll" $stage
 Copy-Item "$env:VCToolsRedistDir/x64/Microsoft.VC*.CRT/*.dll" $stage
 Copy-Item "$Build/browser/chromium/*.json" "$stage/browser-chromium.json"
 Copy-Item "$Build/browser/firefox/*.json" "$stage/browser-firefox.json"
-Run windeployqt @('--release', '--no-translations', '--no-compiler-runtime', '--no-system-d3d-compiler',
+Run windeployqt (@('--release', '--no-translations', '--no-compiler-runtime', '--no-system-d3d-compiler',
     '--qmldir', "$source/app/qml", '--qmlimport', "$KfPrefix/lib/qml",
-    "$stage/passwordmanager.exe", "$stage/passwordmanager-browser.exe", (Get-ChildItem "$stage/Kirigami*.dll").FullName)
+    "$stage/passwordmanager.exe", "$stage/passwordmanager-browser.exe") + (Get-ChildItem "$stage/Kirigami*.dll").FullName)
 if (-not (Test-Path "$stage/qml/org/kde/kirigami")) { throw 'Kirigami was not included' }
 
 # It has to start without anything from the build machine.
