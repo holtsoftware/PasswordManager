@@ -36,7 +36,7 @@ jobs:
           arch: win64_msvc2022_64
           modules: qtnetworkauth qtshadertools
           cache: true
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v6
         id: kf
         with:
           path: kf
@@ -47,11 +47,21 @@ jobs:
           foreach ($name in 'extra-cmake-modules', 'breeze-icons', 'kirigami') {
             git clone --depth 1 --branch $env:KF_VERSION https://github.com/KDE/$name "$env:RUNNER_TEMP/$name"
             if ($LASTEXITCODE) { exit 1 }
+            if ($name -eq 'breeze-icons') {
+              # Skip making dark versions, which fails on Windows. The library doesn't contain them.
+              $list = "$env:RUNNER_TEMP/$name/icons/CMakeLists.txt"
+              (Get-Content $list) -notmatch 'COMMAND .*(generate-symbolic-dark>|dark\.dummy)' | Set-Content $list
+            }
             cmake -S "$env:RUNNER_TEMP/$name" -B "$env:RUNNER_TEMP/$name-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DWITH_ICON_GENERATION=OFF -DSKIP_INSTALL_ICONS=ON "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX" "-DCMAKE_INSTALL_PREFIX=$env:KF_PREFIX"
             if ($LASTEXITCODE) { exit 1 }
             cmake --build "$env:RUNNER_TEMP/$name-build" --target install
             if ($LASTEXITCODE) { exit 1 }
           }
+      - uses: actions/cache/save@v6
+        if: steps.kf.outputs.cache-hit != 'true'
+        with:
+          path: kf
+          key: ${{ steps.kf.outputs.cache-primary-key }}
       - run: vcpkg install openssl:x64-windows catch2:x64-windows nlohmann-json:x64-windows
       - run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX"
