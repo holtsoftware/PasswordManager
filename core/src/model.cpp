@@ -131,9 +131,10 @@ SecretBytes encode_fields(const std::vector<Field>& fields)
     Writer w;
     w.array(fields.size());
     for (const auto& f : fields) {
-        w.map(4 + f.unknown.size());
+        w.map(5 + f.unknown.size());
         w.text("id"); w.bytes(f.id);
         w.text("kind"); w.text(f.kind);
+        w.text("label"); w.text(f.label);
         w.text("secret"); w.boolean(f.secret);
         w.text("value"); w.bytes(f.value);
         write_unknown(w, f.unknown);
@@ -151,6 +152,7 @@ std::vector<Field> decode_fields(crypto::View in)
             const auto key = r.text();
             if (key == "id") f.id = read_id(r);
             else if (key == "kind") f.kind = r.text();
+            else if (key == "label") f.label = r.text();
             else if (key == "secret") f.secret = r.boolean();
             else if (key == "value") {
                 const auto v = r.bytes();

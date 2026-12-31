@@ -56,11 +56,12 @@ std::string entry_type(std::string_view category)
     return std::string(category);
 }
 
-Field field(std::string kind, bool secret, std::string_view value)
+Field field(std::string kind, bool secret, std::string_view value, std::string_view label = {})
 {
     Field f;
     f.id = random_id();
     f.kind = std::move(kind);
+    f.label = label;
     f.secret = secret;
     f.value.assign(value.begin(), value.end());
     return f;
@@ -130,28 +131,24 @@ ImportResult read_enpass(std::string_view json)
                 const auto type = text(f, "type"), value = text(f, "value"), label = trim(text(f, "label"));
                 if (type == "section" || trim(value).empty())
                     continue;
-                // Several fields of one kind keep their own label, so that none is mistaken for another.
-                const bool has_password = std::ranges::any_of(entry.fields, [](const Field& x) { return x.kind == "password"; });
                 if (type == "username" || type == "email") {
                     add_unique(info.usernames, value);
                 } else if (type == "url") {
                     add_unique(info.urls, value);
-                } else if (type == "password" && !has_password) {
-                    entry.fields.push_back(field("password", true, value));
+                } else if (type == "password") {
+                    // The first is the one to sign in with. Any others keep their own name.
+                    const bool first = std::ranges::none_of(entry.fields, [](const Field& x) { return x.kind == "password"; });
+                    entry.fields.push_back(field("password", true, value, first ? std::string_view() : std::string_view(label)));
                 } else if (type == "totp") {
                     try {
                         const auto uri = format_otp(parse_otp(trim(value)));
                         entry.fields.push_back(field("otp", true, {reinterpret_cast<const char*>(uri.data()), uri.size()}));
                     } catch (const Error&) {
-                        entry.fields.push_back(field("2FA setup key", true, value));
+                        entry.fields.push_back(field("text", true, value, "2FA setup key"));
                         out.warnings.push_back(name + ": the 2FA setup key isn't valid, so it was kept as plain text.");
                     }
                 } else {
-                    const std::string_view kind = !label.empty() ? label : !type.empty() ? type : "text";
-                    // Never under a name that this app treats in a special way.
-                    const bool reserved = kind == "password" || kind == "otp" || kind == "note" || kind == "recovery_codes";
-                    entry.fields.push_back(field(std::string(kind) + (reserved ? " (Enpass)" : ""),
-                                                 flag(f, "sensitive") || type == "password" || type == "pin", value));
+                    entry.fields.push_back(field("text", flag(f, "sensitive") || type == "pin", value, !label.empty() ? label : type));
                 }
             }
         }

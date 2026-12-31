@@ -168,6 +168,17 @@ Field& find_field(std::vector<Field>& fields, const pm_id* id)
     return *it;
 }
 
+PasswordOptions options(const pm_password_options& o)
+{
+    need(o.struct_size >= sizeof o);
+    return {o.length, o.lower, o.upper, o.digits, o.symbols, o.avoid_ambiguous};
+}
+PassphraseOptions options(const pm_passphrase_options& o)
+{
+    need(o.struct_size >= sizeof o);
+    return {o.words, o.uppercase, o.digits, text(o.separator)};
+}
+
 void set_fields(pm_entry* e, std::vector<Field> fields)
 {
     e->vault->set_fields(e->id, e->entry, fields);
@@ -583,7 +594,7 @@ pm_status pm_entry_field_info(const pm_entry* e, size_t i, pm_field_info* out)
     return guard([&] {
         need_all(e, out);
         need(i < e->fields.size());
-        *out = {from_id(e->fields[i].id), str(e->fields[i].kind), e->fields[i].secret};
+        *out = {from_id(e->fields[i].id), str(e->fields[i].kind), str(e->fields[i].label), e->fields[i].secret};
     });
 }
 pm_status pm_entry_get_field(const pm_entry* e, const pm_id* id, pm_secret** out)
@@ -609,6 +620,32 @@ pm_status pm_entry_set_field(pm_entry* e, const pm_id* id, const pm_secret* valu
         need_all(id, value);
         auto fields = open_fields(e);
         find_field(fields, id).value.assign(value->data.span().begin(), value->data.span().end());
+        set_fields(e, std::move(fields));
+    });
+}
+pm_status pm_entry_set_field_label(pm_entry* e, const pm_id* id, pm_str label)
+{
+    return guard([&] {
+        need_editable(e);
+        need_all(id);
+        auto fields = open_fields(e);
+        find_field(fields, id).label = text(label);
+        set_fields(e, std::move(fields));
+    });
+}
+pm_status pm_entry_move_field(pm_entry* e, const pm_id* id, size_t index)
+{
+    return guard([&] {
+        need_editable(e);
+        need_all(id);
+        auto fields = open_fields(e);
+        need(index < fields.size());
+        const auto from = fields.begin() + (&find_field(fields, id) - fields.data());
+        const auto to = fields.begin() + static_cast<std::ptrdiff_t>(index);
+        if (from < to)
+            std::rotate(from, from + 1, to + 1);
+        else
+            std::rotate(to, from, from + 1);
         set_fields(e, std::move(fields));
     });
 }
@@ -850,14 +887,19 @@ void pm_import_free(pm_import* i) { delete i; }
 
 pm_status pm_generate_password(const pm_password_options* o, pm_secret** out)
 {
-    return guard([&] {
-        need(o && out && o->struct_size >= sizeof(pm_password_options));
-        *out = new pm_secret{generate_password({o->length, o->lower, o->upper, o->digits, o->symbols, o->avoid_ambiguous})};
-    });
+    return guard([&] { need_all(o, out); *out = new pm_secret{generate_password(options(*o))}; });
 }
-pm_status pm_generate_passphrase(uint32_t words, pm_secret** out)
+pm_status pm_generate_passphrase(const pm_passphrase_options* o, pm_secret** out)
 {
-    return guard([&] { need_all(out); *out = new pm_secret{generate_passphrase(words)}; });
+    return guard([&] { need_all(o, out); *out = new pm_secret{generate_passphrase(options(*o))}; });
+}
+pm_status pm_password_bits(const pm_password_options* o, uint32_t* out)
+{
+    return guard([&] { need_all(o, out); *out = password_bits(options(*o)); });
+}
+pm_status pm_passphrase_bits(const pm_passphrase_options* o, uint32_t* out)
+{
+    return guard([&] { need_all(o, out); *out = passphrase_bits(options(*o)); });
 }
 
 }

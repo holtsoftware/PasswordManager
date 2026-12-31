@@ -36,6 +36,7 @@ struct Unknown {
 struct Field {
     Id id{};
     std::string kind;
+    std::string label; // what the user calls it. Empty for the usual name of its kind
     bool secret = true;
     SecretBytes value;
     std::vector<Unknown> unknown;

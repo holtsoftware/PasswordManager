@@ -422,16 +422,71 @@ TEST_CASE("C API: importing goes through the whole path")
     CHECK((imported == 1 && d.count() == 1));
 }
 
+TEST_CASE("C API: fields can be renamed and moved, and stay that way")
+{
+    Folder f;
+    Device d(f, "a");
+    Secret key;
+    d.create(key);
+    Entry e;
+    REQUIRE(pm_entry_new(d.vault, str("login"), e.out()) == PM_OK);
+    pm_id ids[3];
+    for (auto& id : ids)
+        REQUIRE(pm_entry_add_field(e, str("password"), true, Pass(std::string(1, static_cast<char>('a' + (&id - ids)))), &id) == PM_OK);
+    const auto order = [&] { // the values, in order
+        std::string out;
+        for (std::size_t i = 0; i < pm_entry_field_count(e); ++i) {
+            pm_field_info info{};
+            Secret value;
+            REQUIRE(pm_entry_field_info(e, i, &info) == PM_OK);
+            REQUIRE(pm_entry_get_field(e, &info.id, value.out()) == PM_OK);
+            out += text(value);
+        }
+        return out;
+    };
+    REQUIRE(pm_entry_move_field(e, &ids[0], 2) == PM_OK);
+    CHECK(order() == "bca");
+    REQUIRE(pm_entry_move_field(e, &ids[0], 1) == PM_OK);
+    CHECK(order() == "bac");
+    REQUIRE(pm_entry_move_field(e, &ids[0], 1) == PM_OK);
+    CHECK(order() == "bac");
+    REQUIRE(pm_entry_move_field(e, &ids[2], 0) == PM_OK);
+    CHECK(order() == "cba");
+    const pm_id nobody{};
+    CHECK(pm_entry_move_field(e, &ids[0], 3) == PM_ERR_INVALID_ARG);
+    CHECK(pm_entry_move_field(e, &nobody, 0) == PM_ERR_NOT_FOUND);
+
+    pm_field_info info{};
+    REQUIRE(pm_entry_field_info(e, 0, &info) == PM_OK);
+    CHECK(info.label.len == 0);
+    REQUIRE(pm_entry_set_field_label(e, &ids[2], str("Wi-Fi")) == PM_OK);
+    CHECK(pm_entry_set_field_label(e, &ids[2], str("\xff")) == PM_ERR_INVALID_ARG);
+    CHECK(pm_entry_set_field_label(e, &nobody, str("x")) == PM_ERR_NOT_FOUND);
+    REQUIRE(pm_entry_save(e) == PM_OK);
+    const pm_id id = pm_entry_id(e);
+    REQUIRE(pm_entry_load(d.vault, &id, e.out()) == PM_OK);
+    CHECK(order() == "cba");
+    REQUIRE(pm_entry_field_info(e, 0, &info) == PM_OK);
+    CHECK((text(info.label) == "Wi-Fi" && text(info.kind) == "password" && info.is_secret));
+}
+
 TEST_CASE("C API: passphrases have the right number of words and don't repeat")
 {
     std::set<std::string> seen;
+    pm_passphrase_options options{sizeof(pm_passphrase_options), 6, false, false, str("-")};
     for (int i = 0; i < 20; ++i) {
         Secret s;
-        REQUIRE(pm_generate_passphrase(6, s.out()) == PM_OK);
+        REQUIRE(pm_generate_passphrase(&options, s.out()) == PM_OK);
         CHECK(text(s).size() >= 6 * 3 + 5);
         seen.insert(text(s));
     }
     CHECK(seen.size() == 20);
     Secret s;
-    CHECK(pm_generate_passphrase(0, s.out()) == PM_ERR_INVALID_ARG);
+    std::uint32_t bits = 0;
+    REQUIRE(pm_passphrase_bits(&options, &bits) == PM_OK);
+    CHECK(bits == 77);
+    options.words = 0;
+    CHECK(pm_generate_passphrase(&options, s.out()) == PM_ERR_INVALID_ARG);
+    CHECK(pm_passphrase_bits(&options, &bits) == PM_ERR_INVALID_ARG);
+    CHECK(pm_generate_passphrase(nullptr, s.out()) == PM_ERR_INVALID_ARG);
 }

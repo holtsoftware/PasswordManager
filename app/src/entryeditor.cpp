@@ -68,7 +68,7 @@ QVariantList EntryEditor::fields() const
     QVariantList out;
     pm_field_info f;
     for (size_t i = 0; pm_entry_field_info(entry_.get(), i, &f) == PM_OK; ++i)
-        out << QVariantMap{{u"fieldId"_s, toHex(f.id)}, {u"kind"_s, toQString(f.kind)}, {u"secret"_s, f.is_secret}};
+        out << QVariantMap{{u"fieldId"_s, toHex(f.id)}, {u"kind"_s, toQString(f.kind)}, {u"label"_s, toQString(f.label)}, {u"secret"_s, f.is_secret}};
     return out;
 }
 
@@ -106,10 +106,25 @@ void EntryEditor::setValue(const QString& fieldId, const QString& value)
     }
 }
 
-void EntryEditor::addField(const QString& kind, const QString& value, bool isSecret)
+void EntryEditor::addField(const QString& kind, const QString& value, bool isSecret, const QString& label)
 {
     pm_id id;
-    if (check(pm_entry_add_field(entry_.get(), Text(kind), isSecret, secret(value.toUtf8()).get(), &id)))
+    if (check(pm_entry_add_field(entry_.get(), Text(kind), isSecret, secret(value.toUtf8()).get(), &id))
+        && (label.isEmpty() || check(pm_entry_set_field_label(entry_.get(), &id, Text(label)))))
+        touched();
+}
+
+void EntryEditor::setLabel(const QString& fieldId, const QString& label)
+{
+    const pm_id id = fromHex(fieldId);
+    if (check(pm_entry_set_field_label(entry_.get(), &id, Text(label.trimmed()))))
+        touched();
+}
+
+void EntryEditor::moveField(const QString& fieldId, int index)
+{
+    const pm_id id = fromHex(fieldId);
+    if (index >= 0 && index < fields().size() && check(pm_entry_move_field(entry_.get(), &id, static_cast<size_t>(index))))
         touched();
 }
 

@@ -140,6 +140,27 @@ private Q_SLOTS:
         QCOMPARE(pdf.count("/Type /Page\n"), 1);
     }
 
+    void generatorOptions()
+    {
+        auto c = make();
+        QSettings().remove(u"generator"_s);
+        const auto password = [&](const QVariantMap& o) { return c->generate(o)[u"password"_s].toString(); };
+        auto o = c->generatorOptions();
+        QCOMPARE(password(o).size(), 20);
+        QVERIFY(c->generate(o)[u"bits"_s].toInt() > 120);
+        o[u"length"_s] = 30;
+        o[u"symbols"_s] = o[u"upper"_s] = o[u"lower"_s] = false;
+        static const QRegularExpression digits(u"^[0-9]{30}$"_s);
+        QVERIFY(digits.match(password(o)).hasMatch());
+        c->setGeneratorOptions(o);
+        QCOMPARE(make()->generatorOptions(), o);
+        // Broken settings still give a usable password.
+        QSettings().setValue(u"generator/length"_s, u"-5"_s);
+        QSettings().setValue(u"generator/digits"_s, false);
+        QCOMPARE(password(c->generatorOptions()).size(), 8);
+        QSettings().remove(u"generator"_s);
+    }
+
     void createEditAndLock()
     {
         auto c = make();
@@ -827,11 +848,11 @@ private Q_SLOTS:
     void generators()
     {
         auto c = make();
-        const QString plain = c->generatePassword(24, false);
+        const QString plain = c->generate({{u"length"_s, 24}, {u"lower"_s, true}, {u"upper"_s, true}, {u"digits"_s, true}, {u"symbols"_s, false}})[u"password"_s].toString();
         QCOMPARE(plain.size(), 24);
         QVERIFY(std::all_of(plain.begin(), plain.end(), [](QChar x) { return x.isLetterOrNumber(); }));
-        QCOMPARE(c->generatePassword(40, true).size(), 40);
-        QVERIFY(c->generatePassword(24, true) != c->generatePassword(24, true));
+        QCOMPARE(c->generate({{u"length"_s, 40}, {u"lower"_s, true}, {u"upper"_s, true}, {u"digits"_s, true}, {u"symbols"_s, true}})[u"password"_s].toString().size(), 40);
+        QVERIFY(c->generate({{u"length"_s, 24}, {u"lower"_s, true}, {u"upper"_s, true}, {u"digits"_s, true}, {u"symbols"_s, true}})[u"password"_s].toString() != c->generate({{u"length"_s, 24}, {u"lower"_s, true}, {u"upper"_s, true}, {u"digits"_s, true}, {u"symbols"_s, true}})[u"password"_s].toString());
         QVERIFY(!c->generatePassphrase(6).isEmpty());
     }
 
@@ -974,7 +995,34 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(item("reveal"), "clicked");
         QTRY_COMPARE(item("password")->property("text").toString(), u"old"_s);
         QMetaObject::invokeMethod(item("generate"), "clicked");
-        QTRY_COMPARE(item("password")->property("text").toString().size(), 20); // shown right away
+        auto* generator = w->findChild<QObject*>(u"generatorDialog"_s);
+        QTRY_VERIFY(generator && generator->property("opened").toBool());
+        const auto generated = [&] { return generator->property("password").toString(); };
+        const auto change = [&](const QString& name, const QVariant& value) {
+            QMetaObject::invokeMethod(generator, "change", Q_ARG(QVariant, name), Q_ARG(QVariant, value));
+        };
+        QCOMPARE(generated().size(), 20);
+        shoot(w, u"generator"_s);
+        QCOMPARE(item("password")->property("text").toString(), u"old"_s); // not before it is chosen
+        const QString before = generated();
+        QTRY_VERIFY(item("regenerate"));
+        QMetaObject::invokeMethod(item("regenerate"), "clicked");
+        QVERIFY(generated() != before);
+        change(u"length"_s, 12);
+        QCOMPARE(generated().size(), 12);
+        change(u"pronounceable"_s, true);
+        change(u"separator"_s, u"_"_s);
+        change(u"wordDigits"_s, true);
+        QCOMPARE(generated().count(u'_'), 5);
+        QTRY_COMPARE(item("strength")->property("text").toString(), u"Good"_s);
+        QCOMPARE(item("size")->property("value").toInt(), 6);
+        shoot(w, u"generator-words"_s);
+        const QString chosen = generated();
+        QMetaObject::invokeMethod(generator, "use");
+        QTRY_VERIFY(!generator->property("visible").toBool());
+        QCOMPARE(item("password")->property("text").toString(), chosen); // shown right away
+        QVERIFY(generated().isEmpty());
+        QCOMPARE(c->generatorOptions()[u"separator"_s], QVariant(u"_"_s)); // and the options are kept
         type("title", u"Changed"_s);
         type("password", u"newpass"_s);
         QCOMPARE(item("password")->property("text").toString(), u"newpass"_s);
@@ -986,6 +1034,53 @@ private Q_SLOTS:
             return QStringList{s->title(), s->usernames().join(u','), s->value(s->fields().at(0).toMap().value(u"fieldId"_s).toString())};
         };
         QTRY_COMPARE(saved(), (QStringList{u"Changed"_s, u"after"_s, u"newpass"_s}));
+
+        // Fields can be added, named, moved and removed.
+        auto* name = w->findChild<QObject*>(u"nameDialog"_s);
+        auto* menu = w->findChild<QObject*>(u"fieldMenu"_s);
+        QVERIFY(name && menu);
+        const auto labels = [&] {
+            QStringList out;
+            for (const auto& f : item("entryPage")->property("editor").value<EntryEditor*>()->fields())
+                out << f.toMap()[u"kind"_s].toString() + u':' + f.toMap()[u"label"_s].toString();
+            return out.join(u' ');
+        };
+        const auto answer = [&](const QString& text) {
+            QTRY_VERIFY(name->property("opened").toBool());
+            type("fieldName", text);
+            QTest::keyClick(w, Qt::Key_Return);
+            QTRY_VERIFY(!name->property("visible").toBool());
+        };
+        const auto choose = [&](int index, const QString& action) {
+            const auto fields = item("entryPage")->property("editor").value<EntryEditor*>()->fields();
+            menu->setProperty("field", fields.at(index));
+            menu->setProperty("index", index);
+            auto* menuItem = menu->findChild<QObject*>(action);
+            QVERIFY(menuItem && menuItem->property("enabled").toBool());
+            QMetaObject::invokeMethod(menuItem, "triggered");
+        };
+        QMetaObject::invokeMethod(name, "add", Q_ARG(QVariant, u"text"_s), Q_ARG(QVariant, false));
+        answer(u"Account"_s);
+        QMetaObject::invokeMethod(name, "add", Q_ARG(QVariant, u"password"_s), Q_ARG(QVariant, true));
+        answer(u"Wifi"_s);
+        QCOMPARE(labels(), u"password: text:Account password:Wifi"_s);
+        shoot(w, u"fields"_s);
+        choose(2, u"moveUp"_s);
+        QCOMPARE(labels(), u"password: password:Wifi text:Account"_s);
+        choose(0, u"moveDown"_s);
+        QCOMPARE(labels(), u"password:Wifi password: text:Account"_s);
+        choose(1, u"rename"_s);
+        answer(u"Login"_s);
+        QCOMPARE(labels(), u"password:Wifi password:Login text:Account"_s);
+        choose(0, u"remove"_s);
+        QCOMPARE(labels(), u"password:Login text:Account"_s);
+        QMetaObject::invokeMethod(item("entryPage"), "save");
+        {
+            const std::unique_ptr<EntryEditor> s(c->openEntry(id));
+            QCOMPARE(s->fields().size(), 2);
+            QCOMPARE(s->fields().at(1).toMap()[u"label"_s].toString(), u"Account"_s);
+            QCOMPARE(s->value(s->fields().at(0).toMap()[u"fieldId"_s].toString()), u"newpass"_s);
+        }
 
         // Leaving with unsaved changes asks first.
         auto* dialog = w->findChild<QObject*>(u"unsavedDialog"_s);

@@ -1,6 +1,7 @@
 #pragma once
 #include "secure_buffer.hpp"
 #include <cstdint>
+#include <string>
 
 namespace pm {
 
@@ -12,6 +13,17 @@ struct PasswordOptions {
 
 // Every chosen kind of character appears at least once.
 SecureBuffer generate_password(const PasswordOptions& options);
-SecureBuffer generate_passphrase(std::uint32_t words); // joined with '-'
+
+struct PassphraseOptions {
+    std::uint32_t words = 6;
+    bool uppercase = false; // the first letter of every word
+    bool digits = false;    // a digit after one of the words
+    std::string separator = "-";
+};
+SecureBuffer generate_passphrase(const PassphraseOptions& options);
+
+// How many equally likely results there are, as a power of two, rounded down.
+std::uint32_t password_bits(const PasswordOptions& options);
+std::uint32_t passphrase_bits(const PassphraseOptions& options);
 
 }

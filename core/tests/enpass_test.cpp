@@ -27,9 +27,10 @@ static const char* const sample = R"({
     {"title": "Broken", "trashed": 1, "fields": [{"label": "Code", "type": "totp", "value": "SECRET not valid!"}]}
   ]})";
 
-static std::string value(const Imported& e, std::string_view kind)
+// By its label, or its kind if it has none.
+static std::string value(const Imported& e, std::string_view name)
 {
-    const auto f = std::ranges::find(e.fields, kind, &Field::kind);
+    const auto f = std::ranges::find_if(e.fields, [&](const Field& x) { return (x.label.empty() ? x.kind : x.label) == name; });
     return f == e.fields.end() ? "(missing)" : std::string(f->value.begin(), f->value.end());
 }
 
@@ -47,7 +48,11 @@ TEST_CASE("An Enpass export is read completely, and what's left out is reported"
     CHECK(value(g, "Second password") == "other");
     CHECK(value(g, "note") == "Line 1\nLine 2");
     CHECK(value(g, "otp").starts_with("otpauth://totp/?secret=JBSWY3DPEHPK3PXP&"));
-    CHECK(value(g, "otp (Enpass)") == "just text");
+    // A field that is only called "otp" isn't treated as one.
+    CHECK(std::ranges::count(g.fields, "otp", &Field::kind) == 1);
+    const auto named = std::ranges::find(g.fields, "otp", &Field::label);
+    REQUIRE(named != g.fields.end());
+    CHECK((named->kind == "text" && !named->secret && std::string(named->value.begin(), named->value.end()) == "just text"));
     CHECK(value(g, "Removed") == "(missing)");
     CHECK(g.fields.size() == 5);
     CHECK_FALSE(g.trashed);

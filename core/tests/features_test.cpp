@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 using namespace pm;
@@ -101,6 +102,43 @@ TEST_CASE("Generated passwords follow the options")
     CHECK(seen.size() == 200);
     CHECK_THROWS_AS(generate_password({8, false, false, false, false, false}), Error);
     CHECK_THROWS_AS(generate_password({3, true, true, true, true, false}), Error);
-    const auto phrase = generate_passphrase(6);
-    CHECK(std::ranges::count(phrase.span(), '-') >= 5);
+}
+
+TEST_CASE("Generated passphrases follow the options")
+{
+    const auto make = [](const PassphraseOptions& o) {
+        const auto p = generate_passphrase(o);
+        return std::string(p.span().begin(), p.span().end());
+    };
+    const auto count = [](const std::string& s, int (*is)(int)) {
+        return std::ranges::count_if(s, [&](char c) { return is(static_cast<unsigned char>(c)) != 0; });
+    };
+    CHECK(std::ranges::count(make({}), '-') >= 5); // some words have a dash of their own
+    std::set<std::string> seen;
+    for (int i = 0; i < 100; ++i) {
+        const auto s = make({5, true, true, "_"});
+        CHECK(std::ranges::count(s, '_') == 4);
+        CHECK(count(s, std::isupper) == 5);
+        CHECK(count(s, std::isdigit) == 1);
+        CHECK(std::isupper(static_cast<unsigned char>(s[0])));
+        seen.insert(s);
+    }
+    CHECK(seen.size() == 100);
+    const auto plain = make({4, false, false, ""});
+    CHECK((count(plain, std::isupper) == 0 && count(plain, std::isdigit) == 0));
+    CHECK_THROWS_AS(make({2, false, false, "-"}), Error);
+    CHECK_THROWS_AS(make({65, false, false, "-"}), Error);
+    CHECK_THROWS_AS(make({6, false, false, std::string(17, '-')}), Error);
+}
+
+TEST_CASE("The strength of generated passwords is not overstated")
+{
+    CHECK(passphrase_bits({6, false, false, "-"}) == 77);
+    CHECK(passphrase_bits({6, true, false, " "}) == 77); // always the same letters, so it adds nothing
+    CHECK(passphrase_bits({6, false, true, "-"}) == 83);
+    CHECK(password_bits({10, false, false, true, false, false}) == 33);
+    CHECK(password_bits({2, true, false, true, false, false}) == 9); // a letter and a digit, in either order: 520
+    CHECK(password_bits({20, true, true, true, true, false}) == 129);
+    CHECK_THROWS_AS(password_bits({20, false, false, false, false, false}), Error);
+    CHECK_THROWS_AS(passphrase_bits({0, false, false, "-"}), Error);
 }

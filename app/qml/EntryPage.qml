@@ -10,14 +10,17 @@ Kirigami.ScrollablePage {
     objectName: "entryPage"
     title: editor.isNew ? qsTr("New login") : editor.title
 
-    function label(kind) {
-        switch (kind) {
+    function label(field) {
+        if (field.label !== "")
+            return field.label;
+        switch (field.kind) {
         case "password": return qsTr("Password");
+        case "text": return qsTr("Text");
         case "note": return qsTr("Notes");
         case "passkey": return qsTr("Passkey");
         case "otp": return qsTr("2FA code");
         case "recovery_codes": return qsTr("Recovery codes");
-        default: return kind;
+        default: return field.kind;
         }
     }
     function lines(text) { return text.split("\n").map(s => s.trim()).filter(s => s !== ""); }
@@ -65,7 +68,7 @@ Kirigami.ScrollablePage {
     readonly property bool hasPassword: editor.fields.some(f => f.kind === "password")
     Component.onCompleted: {
         if (editor.isNew && !hasPassword) {
-            generated = Vault.generatePassword(20, true);
+            generated = Vault.generate(Vault.generatorOptions()).password;
             editor.addField("password", generated, true);
         }
         if (editor.isNew)
@@ -82,10 +85,11 @@ Kirigami.ScrollablePage {
         Kirigami.Action {
             icon.name: "list-add"
             text: qsTr("Add field")
+            Kirigami.Action { text: qsTr("Text…"); icon.name: "edit-rename"; onTriggered: nameDialog.add("text", false) }
+            Kirigami.Action { text: qsTr("Password…"); icon.name: "password-generate"; onTriggered: nameDialog.add("password", true) }
             Kirigami.Action { text: qsTr("2FA code…"); icon.name: "clock"; onTriggered: otpDialog.open() }
             Kirigami.Action { text: qsTr("Notes"); icon.name: "note"; onTriggered: { page.apply(); page.editor.addField("note", "", false); } }
             Kirigami.Action { text: qsTr("Recovery codes"); icon.name: "view-list-text"; onTriggered: { page.apply(); page.editor.addField("recovery_codes", "", true); } }
-            Kirigami.Action { text: qsTr("Password"); icon.name: "password-generate"; visible: !page.hasPassword; onTriggered: { page.apply(); page.editor.addField("password", "", true); } }
         },
         Kirigami.Action {
             icon.name: "view-history"
@@ -102,6 +106,83 @@ Kirigami.ScrollablePage {
             onTriggered: { Vault.trashEntry(page.editor.entryId); pageStack.pop(); }
         }
     ]
+
+    // Names a new field, or renames one.
+    Kirigami.PromptDialog {
+        id: nameDialog
+        objectName: "nameDialog"
+        property string fieldId: "" // empty for a new field
+        property string kind: ""
+        property bool secret: false
+        function add(kind, secret) {
+            fieldId = "";
+            nameDialog.kind = kind;
+            nameDialog.secret = secret;
+            show(kind, "");
+        }
+        function rename(field) {
+            fieldId = field.fieldId;
+            show(field.kind, field.label);
+        }
+        function show(kind, name) {
+            nameField.placeholderText = page.label({kind: kind, label: ""});
+            nameField.text = name;
+            open();
+        }
+        title: fieldId === "" ? qsTr("Add a field") : qsTr("Rename field")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onOpened: nameField.forceActiveFocus()
+        onAccepted: {
+            page.apply();
+            page.used = true;
+            if (fieldId === "")
+                page.editor.addField(kind, "", secret, nameField.text.trim());
+            else
+                page.editor.setLabel(fieldId, nameField.text);
+        }
+        Controls.TextField {
+            id: nameField
+            objectName: "fieldName"
+            Accessible.name: qsTr("Name")
+            onAccepted: nameDialog.accept()
+        }
+    }
+    GeneratorDialog {
+        id: generatorDialog
+        property string fieldId: ""
+        onUsed: password => {
+            page.used = true;
+            page.editor.setValue(fieldId, password);
+        }
+    }
+    // One for all fields: a change makes the form again, which would remove a menu inside of it.
+    Controls.Menu {
+        id: fieldMenu
+        objectName: "fieldMenu"
+        property var field: ({})
+        property int index: 0
+        function move(by) {
+            page.apply();
+            page.used = true;
+            page.editor.moveField(field.fieldId, index + by);
+        }
+        Controls.MenuItem { objectName: "rename"; text: qsTr("Rename…"); icon.name: "edit-rename"; onTriggered: nameDialog.rename(fieldMenu.field) }
+        Controls.MenuItem { objectName: "moveUp"; text: qsTr("Move up"); icon.name: "arrow-up"; enabled: fieldMenu.index > 0; onTriggered: fieldMenu.move(-1) }
+        Controls.MenuItem {
+            objectName: "moveDown"
+            text: qsTr("Move down")
+            icon.name: "arrow-down"
+            enabled: fieldMenu.index < page.editor.fields.length - 1
+            onTriggered: fieldMenu.move(1)
+        }
+        Controls.MenuSeparator {}
+        Controls.MenuItem {
+            objectName: "remove"
+            text: qsTr("Remove")
+            icon.name: "edit-delete-remove"
+            onTriggered: { page.apply(); page.used = true; page.editor.removeField(fieldMenu.field.fieldId); }
+        }
+    }
 
     Kirigami.PromptDialog {
         id: otpDialog
@@ -197,17 +278,18 @@ Kirigami.ScrollablePage {
             RowLayout {
                 id: field
                 required property var modelData
+                required property int index
                 readonly property bool isPassword: modelData.kind === "password"
                 readonly property bool isOtp: modelData.kind === "otp"
                 readonly property bool isPasskey: modelData.kind === "passkey"
-                property bool revealed: !modelData.secret
+                property bool revealed: !modelData.secret || page.editor.value(modelData.fieldId) === "" // nothing to hide yet
                 property int version: 0 // goes up to show a value that wasn't typed here
                 function value() { return version >= 0 ? page.editor.value(modelData.fieldId) : ""; }
                 Connections {
                     target: page.editor
                     function onValueChanged(fieldId) { if (fieldId === field.modelData.fieldId) ++field.version; }
                 }
-                Kirigami.FormData.label: page.label(modelData.kind) + ":"
+                Kirigami.FormData.label: page.label(modelData) + ":"
                 Layout.fillWidth: true
 
                 Controls.TextField {
@@ -248,7 +330,7 @@ Kirigami.ScrollablePage {
                 }
                 Controls.ToolButton {
                     visible: field.modelData.secret && !field.isOtp && !field.isPasskey
-                    icon.name: field.revealed ? "password-show-off" : "password-show-on"
+                    icon.name: field.revealed ? "view-hidden" : "view-visible"
                     display: Controls.AbstractButton.IconOnly
                     objectName: "reveal"
                     text: field.revealed ? qsTr("Hide") : qsTr("Show")
@@ -274,18 +356,23 @@ Kirigami.ScrollablePage {
                     icon.name: "password-generate"
                     display: Controls.AbstractButton.IconOnly
                     objectName: "generate"
-                    text: qsTr("Generate a new password")
+                    text: qsTr("Generate a new password…")
                     onClicked: {
-                        page.apply();
-                        page.editor.setValue(field.modelData.fieldId, Vault.generatePassword(20, true));
+                        generatorDialog.fieldId = field.modelData.fieldId;
+                        generatorDialog.start();
                     }
                 }
                 Controls.ToolButton {
-                    visible: !field.isPassword
-                    icon.name: "edit-delete-remove"
+                    id: menuButton
+                    icon.name: "overflow-menu"
                     display: Controls.AbstractButton.IconOnly
-                    text: qsTr("Remove this field")
-                    onClicked: { page.apply(); page.editor.removeField(field.modelData.fieldId); }
+                    objectName: "fieldMenuButton"
+                    text: qsTr("More options")
+                    onClicked: {
+                        fieldMenu.field = field.modelData;
+                        fieldMenu.index = field.index;
+                        fieldMenu.popup(menuButton, 0, menuButton.height);
+                    }
                 }
             }
         }

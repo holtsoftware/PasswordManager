@@ -19,7 +19,7 @@ class EntryEditor : public QObject {
     Q_PROPERTY(QStringList usernames READ usernames WRITE setUsernames NOTIFY changed)
     Q_PROPERTY(QStringList urls READ urls WRITE setUrls NOTIFY changed)
     Q_PROPERTY(QStringList tags READ tags WRITE setTags NOTIFY changed)
-    Q_PROPERTY(QVariantList fields READ fields NOTIFY changed) // {fieldId, kind, secret}
+    Q_PROPERTY(QVariantList fields READ fields NOTIFY changed) // {fieldId, kind, label, secret}
     Q_PROPERTY(QVariantList history READ history NOTIFY changed) // {index, modified, title}
     Q_PROPERTY(bool modified READ isModified NOTIFY modifiedChanged)
 public:
@@ -41,7 +41,9 @@ public:
 
     Q_INVOKABLE QString value(const QString& fieldId) const;
     Q_INVOKABLE void setValue(const QString& fieldId, const QString& value);
-    Q_INVOKABLE void addField(const QString& kind, const QString& value, bool secret);
+    Q_INVOKABLE void addField(const QString& kind, const QString& value, bool secret, const QString& label = {});
+    Q_INVOKABLE void setLabel(const QString& fieldId, const QString& label); // empty for the usual name
+    Q_INVOKABLE void moveField(const QString& fieldId, int index);
     Q_INVOKABLE bool addOtp(const QString& linkOrKey); // false if it isn't a valid link or key
     Q_INVOKABLE void removeField(const QString& fieldId);
     Q_INVOKABLE void copyField(const QString& fieldId);

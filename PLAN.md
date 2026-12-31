@@ -186,7 +186,8 @@ history   older versions of the entry                          layer 2, AES-256-
 - The two layers use separate one-time keys (see Vault encryption).
 - Authenticate the vault ID, entry ID and whether it is `fields` or `history` with each layer 2 block, so
   blocks can't be swapped between entries.
-- Fields are a flexible list (ID, kind, value, secret flag), so new kinds don't need a new format.
+- Fields are a flexible list (ID, kind, label, value, secret flag), so new kinds don't need a new format.
+  The user can add, name, order and remove them. The first password is the one that is filled in.
 - Keep unknown data when saving, so an older app version doesn't delete data from a newer one.
 - Layer 2 doesn't stop malware that can read the app's memory, as the key is there while unlocked.
 

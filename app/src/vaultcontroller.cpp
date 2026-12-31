@@ -1084,19 +1084,60 @@ void VaultController::emptyTrash()
     entriesChanged();
 }
 
-QString VaultController::generatePassword(int length, bool symbols) const
+static const QVariantMap generatorDefaults{
+    {u"pronounceable"_s, false},
+    {u"length"_s, 20}, {u"lower"_s, true}, {u"upper"_s, true}, {u"digits"_s, true}, {u"symbols"_s, true}, {u"avoidAmbiguous"_s, false},
+    {u"words"_s, 6}, {u"wordUpper"_s, false}, {u"wordDigits"_s, false}, {u"separator"_s, u"-"_s},
+};
+
+QVariantMap VaultController::generatorOptions() const
 {
-    const pm_password_options o{sizeof(pm_password_options), static_cast<uint32_t>(length), true, true, true, symbols, false};
+    QVariantMap out = generatorDefaults;
+    const QSettings settings;
+    for (auto i = out.begin(); i != out.end(); ++i) {
+        // Settings files only have text, so each value goes back to its own type.
+        QVariant saved = settings.value(u"generator/"_s + i.key(), i.value());
+        if (saved.convert(i.value().metaType()))
+            i.value() = saved;
+    }
+    // Whatever the settings say, new passwords aren't weaker than the generator allows.
+    out[u"length"_s] = std::clamp(out[u"length"_s].toInt(), 8, 64);
+    out[u"words"_s] = std::clamp(out[u"words"_s].toInt(), 3, 12);
+    if (!out[u"lower"_s].toBool() && !out[u"upper"_s].toBool() && !out[u"digits"_s].toBool() && !out[u"symbols"_s].toBool())
+        out[u"lower"_s] = true;
+    return out;
+}
+
+void VaultController::setGeneratorOptions(const QVariantMap& options)
+{
+    QSettings settings;
+    for (auto i = generatorDefaults.begin(); i != generatorDefaults.end(); ++i)
+        if (options.contains(i.key()))
+            settings.setValue(u"generator/"_s + i.key(), options[i.key()]);
+}
+
+QVariantMap VaultController::generate(const QVariantMap& o) const
+{
+    const auto on = [&](const QString& name) { return o[name].toBool(); };
     Secret s;
-    pm_generate_password(&o, out(s));
-    return toQString(s.get());
+    uint32_t bits = 0;
+    if (on(u"pronounceable"_s)) {
+        const Text separator(o[u"separator"_s].toString());
+        const pm_passphrase_options p{sizeof p, o[u"words"_s].toUInt(), on(u"wordUpper"_s), on(u"wordDigits"_s), separator};
+        pm_generate_passphrase(&p, out(s));
+        pm_passphrase_bits(&p, &bits);
+    } else {
+        const pm_password_options p{sizeof p, o[u"length"_s].toUInt(), on(u"lower"_s), on(u"upper"_s), on(u"digits"_s),
+                                    on(u"symbols"_s), on(u"avoidAmbiguous"_s)};
+        pm_generate_password(&p, out(s));
+        pm_password_bits(&p, &bits);
+    }
+    return {{u"password"_s, toQString(s.get())}, {u"bits"_s, bits}};
 }
 
 QString VaultController::generatePassphrase(int words) const
 {
-    Secret s;
-    pm_generate_passphrase(static_cast<uint32_t>(words), out(s));
-    return toQString(s.get());
+    return generate({{u"pronounceable"_s, true}, {u"words"_s, words}, {u"separator"_s, u"-"_s}})[u"password"_s].toString();
 }
 
 void VaultController::copySecret(const QString& text)

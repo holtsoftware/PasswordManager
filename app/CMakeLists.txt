@@ -20,6 +20,7 @@ qt_add_qml_module(pmapp
         qml/BrowserDialog.qml
         qml/EntriesPage.qml
         qml/EntryPage.qml
+        qml/GeneratorDialog.qml
         qml/ImportPage.qml
         qml/Main.qml
         qml/RecoveryPage.qml

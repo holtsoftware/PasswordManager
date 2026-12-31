@@ -201,10 +201,12 @@ PM_API size_t pm_entry_tag_count(const pm_entry* entry);
 PM_API pm_str pm_entry_tag(const pm_entry* entry, size_t index);
 PM_API pm_status pm_entry_set_tags(pm_entry* entry, const pm_str* items, size_t count);
 
-/* Fields: "password", "note", "otp", "recovery_codes", "passkey" and so on. Listing them never returns values. */
+/* Fields: "password", "text", "note", "otp", "recovery_codes", "passkey" and so on. Listing them never returns values.
+ * They keep their order. The first "password" is the one to sign in with. */
 typedef struct {
     pm_id id;
     pm_str kind;
+    pm_str label; /* the name the user gave it. Empty for the usual name of its kind */
     bool is_secret; /* the app should hide it until asked */
 } pm_field_info;
 
@@ -214,6 +216,8 @@ PM_API pm_status pm_entry_get_field(const pm_entry* entry, const pm_id* field, p
 PM_API pm_status pm_entry_add_field(pm_entry* entry, pm_str kind, bool is_secret, const pm_secret* value,
                                     pm_id* out_id);
 PM_API pm_status pm_entry_set_field(pm_entry* entry, const pm_id* field, const pm_secret* value);
+PM_API pm_status pm_entry_set_field_label(pm_entry* entry, const pm_id* field, pm_str label);
+PM_API pm_status pm_entry_move_field(pm_entry* entry, const pm_id* field, size_t index); /* its new place, from 0 */
 PM_API pm_status pm_entry_remove_field(pm_entry* entry, const pm_id* field);
 
 /* Older versions. Index 0 is the newest of them. */
@@ -318,7 +322,20 @@ typedef struct {
 } pm_password_options;
 
 PM_API pm_status pm_generate_password(const pm_password_options* options, pm_secret** out);
-PM_API pm_status pm_generate_passphrase(uint32_t words, pm_secret** out);
+
+typedef struct {
+    uint32_t struct_size; /* sizeof(pm_passphrase_options) */
+    uint32_t words; /* 3 to 64 */
+    bool uppercase; /* the first letter of every word */
+    bool digits;    /* a digit after one of the words */
+    pm_str separator; /* between the words. At most 16 bytes, and may be empty */
+} pm_passphrase_options;
+
+PM_API pm_status pm_generate_passphrase(const pm_passphrase_options* options, pm_secret** out);
+
+/* How hard results are to guess, for someone who knows the options: one of 2^bits. */
+PM_API pm_status pm_password_bits(const pm_password_options* options, uint32_t* out_bits);
+PM_API pm_status pm_passphrase_bits(const pm_passphrase_options* options, uint32_t* out_bits);
 
 #ifdef __cplusplus
 }

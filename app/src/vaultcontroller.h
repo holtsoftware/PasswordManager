@@ -103,7 +103,10 @@ public:
     Q_INVOKABLE void trashEntry(const QString& id);
     Q_INVOKABLE void restoreEntry(const QString& id);
     Q_INVOKABLE void emptyTrash();
-    Q_INVOKABLE QString generatePassword(int length, bool symbols) const;
+    // The options that were used last. See their defaults in vaultcontroller.cpp.
+    Q_INVOKABLE QVariantMap generatorOptions() const;
+    Q_INVOKABLE void setGeneratorOptions(const QVariantMap& options);
+    Q_INVOKABLE QVariantMap generate(const QVariantMap& options) const; // {password, bits}
     Q_INVOKABLE QString generatePassphrase(int words) const;
     Q_INVOKABLE void copyText(const QString& text) { clipboard_.copy(text); }
     Q_INVOKABLE void copySecret(const QString& text);
