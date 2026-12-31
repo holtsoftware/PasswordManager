@@ -69,6 +69,7 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     adb logcat -d -s TestLogin:I | tail -1 | grep "user=eve password=[^ ]\{12,\}" || { echo "Autofill didn't fill in the login"; failed=1; }
 fi
 adb logcat -d > "$2/log.txt"
+grep "TLS: 1 OpenSSL 3" "$2/log.txt" || { echo "Secure connections don't work"; failed=1; }
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
 adb shell pidof $app || { echo "The app isn't running"; exit 1; }
 exit $failed

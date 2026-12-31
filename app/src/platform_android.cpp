@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QQuickStyle>
 #include <QSaveFile>
+#include <QSslSocket>
 #include <QStandardPaths>
 #include <QTimer>
 #include <algorithm>
@@ -233,6 +234,8 @@ void watchScreenLock(QObject* context_, std::function<void()> locked)
         });
 #ifdef PM_ALLOW_SCREENSHOTS
         const jboolean allow = JNI_TRUE;
+        // For the emulator test, to notice if secure connections stop working.
+        qInfo("TLS: %d %s", QSslSocket::supportsSsl(), qPrintable(QSslSocket::sslLibraryVersionString()));
 #else
         const jboolean allow = JNI_FALSE;
 #endif

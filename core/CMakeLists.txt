@@ -31,6 +31,9 @@ target_compile_definitions(pmcore PRIVATE
     PM_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     PM_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 target_link_libraries(pmcore PRIVATE pmcore_objects pm_warnings)
+if(ANDROID) # OpenSSL is linked in, and shouldn't be visible to others
+    target_link_options(pmcore PRIVATE -Wl,--exclude-libs,ALL)
+endif()
 # Only functions marked PM_API are visible outside the library.
 set_target_properties(pmcore PROPERTIES
     CXX_VISIBILITY_PRESET hidden

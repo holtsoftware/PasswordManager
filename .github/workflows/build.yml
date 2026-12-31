@@ -170,12 +170,20 @@ jobs:
         with:
           path: kf
           key: ${{ steps.kf.outputs.cache-primary-key }}
-      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install openssl:x64-android nlohmann-json:x64-android
+      - uses: actions/cache@v6
+        id: openssl
+        with:
+          path: openssl
+          key: openssl-android-x86_64-${{ hashFiles('packaging/android/build-openssl.sh') }}
+      - name: Build OpenSSL
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: packaging/android/build-openssl.sh x86_64 "$GITHUB_WORKSPACE/openssl" "$RUNNER_TEMP/openssl"
+      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install nlohmann-json:x64-android
       - name: Build the app
         run: |
-          libs="$VCPKG_INSTALLATION_ROOT/installed/x64-android"
+          libs="$PWD/openssl;$VCPKG_INSTALLATION_ROOT/installed/x64-android"
           "$QT_ANDROID/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DQT_HOST_PATH="$QT_HOST" -DANDROID_PLATFORM=android-28 -DPM_ALLOW_SCREENSHOTS=ON -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" \
+            -DQT_HOST_PATH="$QT_HOST" -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DPM_ALLOW_SCREENSHOTS=ON -DPM_ANDROID_OPENSSL="$PWD/openssl/lib" -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" \
             -DECM_DIR="$PWD/kf/share/ECM/cmake" "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
           cmake --build build --target apk -- -k 0
           find build -name '*.apk'

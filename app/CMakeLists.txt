@@ -56,13 +56,19 @@ endif()
 set_target_properties(passwordmanager PROPERTIES WIN32_EXECUTABLE TRUE) # no console window
 target_link_libraries(passwordmanager PRIVATE pmapp pmappplugin)
 if(ANDROID)
+    # From packaging/android/build-openssl.sh. Qt uses these for secure connections.
+    set(PM_ANDROID_OPENSSL "" CACHE PATH "Folder with libcrypto_3.so and libssl_3.so")
+    if(NOT EXISTS "${PM_ANDROID_OPENSSL}/libssl_3.so")
+        message(FATAL_ERROR "Set PM_ANDROID_OPENSSL to the folder with libssl_3.so")
+    endif()
+    target_link_options(passwordmanager PRIVATE -Wl,--exclude-libs,ALL) # keep our copy of OpenSSL to ourselves
     set_target_properties(passwordmanager PROPERTIES
         QT_ANDROID_PACKAGE_NAME io.github.holtsoftware.passwordmanager
         QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android
         QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
         QT_ANDROID_VERSION_CODE 1
         QT_ANDROID_MIN_SDK_VERSION 28
-        QT_ANDROID_EXTRA_LIBS $<TARGET_FILE:pmcore>
+        QT_ANDROID_EXTRA_LIBS "$<TARGET_FILE:pmcore>;${PM_ANDROID_OPENSSL}/libcrypto_3.so;${PM_ANDROID_OPENSSL}/libssl_3.so"
         QT_QML_IMPORT_PATH "${CMAKE_CURRENT_BINARY_DIR};${PM_QML_IMPORT_PATH}")
     return() # nothing below is for Android
 endif()
