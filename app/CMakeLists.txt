@@ -30,7 +30,7 @@ target_link_libraries(pmapp
     PRIVATE Qt6::Network Qt6::NetworkAuth KF6::Kirigami)
 if(WIN32)
     target_sources(pmapp PRIVATE src/platform_win.cpp)
-    target_link_libraries(pmapp PRIVATE crypt32 wtsapi32 runtimeobject)
+    target_link_libraries(pmapp PRIVATE KF6::BreezeIcons crypt32 wtsapi32 runtimeobject)
 else()
     target_sources(pmapp PRIVATE src/platform_linux.cpp)
     target_link_libraries(pmapp PRIVATE Qt6::DBus PolkitQt6-1::Core Qt6Keychain::Qt6Keychain)
@@ -41,6 +41,7 @@ set(PM_ONEDRIVE_CLIENT_ID "" CACHE STRING "Microsoft application (client) ID for
 target_compile_definitions(pmapp PRIVATE PM_ONEDRIVE_CLIENT_ID="${PM_ONEDRIVE_CLIENT_ID}")
 
 qt_add_executable(passwordmanager src/main.cpp)
+set_target_properties(passwordmanager PROPERTIES WIN32_EXECUTABLE TRUE) # no console window
 target_link_libraries(passwordmanager PRIVATE pmapp pmappplugin)
 # Qt is linked dynamically, so there are no static plugins to find.
 set_target_properties(passwordmanager PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)

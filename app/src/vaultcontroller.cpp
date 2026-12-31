@@ -493,12 +493,12 @@ void VaultController::unlock(const QString& password)
     clearError();
     setBusy(true);
     auto pw = shared(secret(password));
-    store_->read(secretName(vault_.get()), [=, this](QByteArray bytes, const QString& error) {
+    store_->read(secretName(vault_.get()), [=, this](const QByteArray& bytes, const QString& error) {
         if (!error.isEmpty()) {
             setBusy(false);
             return setError(tr("The secret key couldn't be read from the system's wallet: %1").arg(error));
         }
-        auto key = shared(secret(std::exchange(bytes, {})));
+        auto key = shared(secret(bytes));
         run([=, vault = vault_] { return pm_vault_unlock(vault.get(), pw.get(), key.get()); },
             [this](pm_status status) {
                 setBusy(false);

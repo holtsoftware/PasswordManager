@@ -3,7 +3,12 @@ qt_add_executable(passwordmanager-browser host.cpp)
 target_link_libraries(passwordmanager-browser PRIVATE Qt6::Core Qt6::Network)
 install(TARGETS passwordmanager-browser ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 
-if(NOT WIN32) # there, the installer registers the host
+if(WIN32)
+    # Next to it in the same folder. The installer tells browsers about these.
+    set(PM_BROWSER_HOST passwordmanager-browser.exe)
+    configure_file(hosts/chromium.json.in chromium/io.github.holtsoftware.passwordmanager.json @ONLY)
+    configure_file(hosts/firefox.json.in firefox/io.github.holtsoftware.passwordmanager.json @ONLY)
+else()
     # Browsers only look in these fixed places.
     set(PM_BROWSER_HOST ${CMAKE_INSTALL_FULL_BINDIR}/passwordmanager-browser)
     configure_file(hosts/chromium.json.in chromium/io.github.holtsoftware.passwordmanager.json @ONLY)

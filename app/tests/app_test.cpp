@@ -9,7 +9,6 @@
 #include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
-#include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QSignalSpy>
@@ -770,11 +769,7 @@ private Q_SLOTS:
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
-#ifdef Q_OS_LINUX
-    QQuickStyle::setStyle(u"org.kde.desktop"_s);
-#else
-    QQuickStyle::setStyle(u"Fusion"_s);
-#endif
+    setUpStyle();
     AppTest test;
     return QTest::qExec(&test, argc, argv);
 }

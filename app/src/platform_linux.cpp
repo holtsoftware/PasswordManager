@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QQuickStyle>
 #include <qt6keychain/keychain.h>
 #include <polkitqt1-authority.h>
 #include <polkitqt1-subject.h>
@@ -97,6 +98,12 @@ private:
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<KeychainStore>(); }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<PolkitAuth>(); }
 QString systemAuthName() { return QCoreApplication::translate("Platform", "fingerprint"); }
+void setUpStyle()
+{
+    // Follow the Plasma theme unless the user picked another style.
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
+        QQuickStyle::setStyle(u"org.kde.desktop"_s);
+}
 void watchScreenLock(QObject* context, std::function<void()> locked) { new ScreenLockWatcher(context, std::move(locked)); }
 
 #include "platform_linux.moc"

@@ -146,7 +146,7 @@ OneDrive::Reply OneDrive::call(const QByteArray& method, const QUrl& url, const 
         return {};
     bool renewed = false;
     for (int attempt = 0;; ++attempt) {
-        const Reply reply = send(method, url, body, body.isNull() ? QByteArray() : "application/octet-stream", token);
+        const Reply reply = send(method, url, body, QByteArray(body.isNull() ? "" : "application/octet-stream"), token);
         if (reply.status == 401 && !renewed) {
             renewed = true;
             if (accessToken(token, token) != PM_OK)

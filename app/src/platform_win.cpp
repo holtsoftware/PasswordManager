@@ -1,11 +1,12 @@
 #include "platform.h"
 
+#include <BreezeIcons>
 #include <QAbstractNativeEventFilter>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
-#include <QPointer>
+#include <QQuickStyle>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
@@ -162,4 +163,10 @@ private:
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<DpapiStore>(); }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<HelloAuth>(); }
 QString systemAuthName() { return QCoreApplication::translate("Platform", "Windows Hello"); }
+void setUpStyle()
+{
+    BreezeIcons::initIcons(); // Windows has no icon theme of its own
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
+        QQuickStyle::setStyle(u"Fusion"_s);
+}
 void watchScreenLock(QObject* context, std::function<void()> locked) { new ScreenLockWatcher(context, std::move(locked)); }
