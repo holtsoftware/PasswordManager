@@ -34,6 +34,7 @@ public final class Device {
     private static final String UNLOCK = "unlock";
     private static final int NONCE = 12;
 
+    static volatile boolean allowScreenshots = false; // only in test builds
     static volatile boolean ready = false; // whether the C++ part is there to be called
 
     private Device() {}
@@ -175,9 +176,10 @@ public final class Device {
     // ---------- Screen and clipboard ----------
 
     /** Keeps the app out of screenshots and the list of recent apps, and reports when the screen turns off. */
-    static void watch(Activity activity, boolean allowScreenshots) {
+    static void watch(Activity activity, boolean allow) {
+        allowScreenshots = allow;
         activity.runOnUiThread(() -> {
-            if (!allowScreenshots)
+            if (!allow)
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             activity.getApplicationContext().registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) { screenOff(); }

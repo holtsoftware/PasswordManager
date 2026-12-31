@@ -136,13 +136,20 @@ Kirigami.ScrollablePage {
         }
     }
 
-    header: Controls.ToolBar {
+    header: Controls.Control { // not a ToolBar, which Android's style paints in a strong colour
+        padding: Kirigami.Units.smallSpacing
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.colorSet: Kirigami.Theme.Header
+        background: Rectangle {
+            color: Kirigami.Theme.backgroundColor
+            Kirigami.Separator { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } }
+        }
         contentItem: Kirigami.SearchField {
             id: search
             text: Vault.searchText
             autoAccept: false
             onTextChanged: Vault.searchText = text
-            Component.onCompleted: forceActiveFocus()
+            Component.onCompleted: if (!Kirigami.Settings.isMobile) forceActiveFocus() // it would open the keyboard
         }
     }
 

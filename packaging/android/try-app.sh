@@ -31,6 +31,11 @@ type_in 480 820 only-a-test-password # needs the secret key back from the Keysto
 tap 540 1320 # without the keyboard, the page is lower
 sleep 12
 shot unlocked
+tap 470 2180 # Add
+sleep 3
+shot new-entry
+adb shell input keyevent BACK
+sleep 2
 adb shell settings put secure autofill_service $app/.VaultAutofillService
 adb shell dumpsys autofill | grep -i "service.*$app" | head -3
 if [ $# -ge 3 ]; then # fill in a login in another app

@@ -43,7 +43,8 @@ public final class FillActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (!Device.allowScreenshots)
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         setTitle(R.string.fill_from);
         origin = getIntent().getStringExtra(ORIGIN);
         String app = getIntent().getStringExtra(APP);
