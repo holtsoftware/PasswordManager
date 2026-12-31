@@ -3,9 +3,10 @@ import XCTest
 // Uses the app in the simulator as a person would.
 final class Walkthrough: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "io.github.holtsoftware.passwordmanager")
-    let password = "only-a-test-password"
+    let password = "onlyatestpassword" // only letters, which are all on the keyboard's first page
 
     override func setUp() { continueAfterFailure = false }
+    override func tearDown() { shot("last") }
 
     func shot(_ name: String) {
         guard let out = ProcessInfo.processInfo.environment["OUT"] else { return }
@@ -24,8 +25,28 @@ final class Walkthrough: XCTestCase {
         e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() // Qt's items don't always count as hittable
         sleep(1)
     }
-    func tapAt(_ x: Double, _ y: Double) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    // By tapping keys, because typeText() can't tell that one of Qt's fields has the focus.
+    func type(_ text: String) {
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 15) {
+            shot("failed")
+            return XCTFail("There is no keyboard")
+        }
+        let tip = keyboard.buttons["Continue"] // shown the first time a keyboard is used
+        if tip.exists { tip.tap() }
+        for c in text {
+            keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(c))).firstMatch.tap()
+        }
+    }
+    func pressReturn() {
+        let names = ["return", "done", "go", "next"]
+        app.keyboards.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray)).firstMatch.tap()
+        sleep(2)
+    }
+    func tapPasswordField(_ index: Int) {
+        let fields = app.textFields.matching(NSPredicate(format: "identifier CONTAINS 'PasswordField'"))
+        XCTAssertGreaterThan(fields.count, index)
+        fields.element(boundBy: index).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         sleep(2)
     }
 
@@ -33,15 +54,14 @@ final class Walkthrough: XCTestCase {
         app.launch()
         sleep(10)
         shot("1-setup")
-        tapAt(0.45, 0.489) // the password fields, which both have the same label
-        app.typeText(password)
-        shot("2-typed")
-        app.typeText("\n") // closes the keyboard
-        sleep(2)
+        tapPasswordField(0)
+        shot("2-keyboard")
+        type(password)
+        pressReturn()
         shot("3-keyboard-closed")
-        tapAt(0.45, 0.604)
-        app.typeText(password + "\n")
-        sleep(2)
+        tapPasswordField(1)
+        type(password)
+        pressReturn()
         shot("4-filled")
         tap("Create vault")
         XCTAssertTrue(element("I have saved the secret key").waitForExistence(timeout: 60))
@@ -57,7 +77,9 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(element("Unlock").waitForExistence(timeout: 60))
         shot("7-locked")
         XCTAssertFalse(element("Add").exists)
-        app.typeText(password + "\n")
+        if !app.keyboards.firstMatch.exists { tapPasswordField(0) }
+        type(password)
+        pressReturn()
         XCTAssertTrue(element("Add").waitForExistence(timeout: 60))
         shot("8-unlocked")
     }

@@ -5,6 +5,7 @@ app=io.github.holtsoftware.passwordmanager
 bundle=$1
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
+bundle=$(cd "$bundle" && pwd) || exit 1
 [ -d "$bundle" ] || { echo "There is no app at '$bundle'"; exit 1; }
 xcrun lipo -info "$bundle/passwordmanager"
 phone=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
@@ -17,6 +18,7 @@ fail() {
     cp "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$out" 2>/dev/null
     exit 1
 }
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false # show the keyboard on the screen
 xcrun simctl boot "$phone"
 xcrun simctl bootstatus "$phone" | tail -2
 xcrun simctl install "$phone" "$bundle" || fail "The app can't be installed"
