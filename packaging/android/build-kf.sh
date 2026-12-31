@@ -16,7 +16,7 @@ for name in breeze-icons kirigami; do
     ignore=OFF
     [ $name = breeze-icons ] && ignore=ON # it's only icons, but its list of platforms leaves out Android
     "$QT_ANDROID/bin/qt-cmake" -S "$work/$name" -B "$work/$name-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-        -DKF_IGNORE_PLATFORM_CHECK=$ignore -DWITH_ICON_GENERATION=OFF -DSKIP_INSTALL_ICONS=ON -DKF6_HOST_TOOLING="$work/tools/bin" -DQT_HOST_PATH="$QT_HOST" \
+        -DKF_IGNORE_PLATFORM_CHECK=$ignore -DWITH_ICON_GENERATION=OFF -DSKIP_INSTALL_ICONS=ON -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON -DKF6_HOST_TOOLING="$work/tools/bin" -DQT_HOST_PATH="$QT_HOST" \
         -DANDROID_PLATFORM=android-28 -DECM_DIR="$prefix/share/ECM/cmake" -DCMAKE_FIND_ROOT_PATH="$prefix" -DCMAKE_INSTALL_PREFIX="$prefix"
     cmake --build "$work/$name-build" --target install
 done

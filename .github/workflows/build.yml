@@ -160,7 +160,7 @@ jobs:
         id: kf
         with:
           path: kf
-          key: kf-android-x86_64-${{ env.KF_VERSION }}-qt6.10.2
+          key: kf-android-x86_64-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/android/build-kf.sh') }}
       - name: Build Kirigami
         if: steps.kf.outputs.cache-hit != 'true'
         run: packaging/android/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"
@@ -194,6 +194,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: default
+          profile: pixel_6
           script: packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots
       - uses: actions/upload-artifact@v7
         if: always()
