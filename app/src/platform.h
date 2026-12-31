@@ -13,14 +13,27 @@ public:
     // `error` is empty on success. The callbacks run on the calling thread, later.
     virtual void write(const QString& name, const QByteArray& value, std::function<void(QString error)> done) = 0;
     virtual void read(const QString& name, std::function<void(QByteArray value, QString error)> done) = 0;
+    virtual void remove(const QString& name) = 0;
 };
 
-// Asks the system who is there: a fingerprint or the login password, through polkit.
+// Asks the system who is there: a fingerprint or the login password through polkit, or Windows Hello.
 class SystemAuth {
 public:
     virtual ~SystemAuth() = default;
     virtual bool available() = 0;
     virtual void authenticate(std::function<void(bool ok)> done) = 0;
+
+    // Whether signature() works. If so, a copy of the vault key is saved, encrypted with a signature.
+    virtual bool canSign() { return false; }
+    // Asks the user, and then signs `challenge` with a key that the system never gives out. The same
+    // challenge always gives the same signature. It's empty if that failed or the user refused.
+    // `create` makes the key if there is none.
+    virtual void signature(const QByteArray& challenge, bool create, std::function<void(QByteArray)> done)
+    {
+        Q_UNUSED(challenge)
+        Q_UNUSED(create)
+        done({});
+    }
 };
 
 std::unique_ptr<SecretStore> createSecretStore();

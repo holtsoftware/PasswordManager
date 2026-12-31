@@ -103,8 +103,10 @@ hardware, which decrypts a copy of the vault key stored only on that device.
 
 - Android: `BiometricPrompt` with a Keystore key that requires a strong biometric for each use.
 - iOS: a Keychain item limited to this device and the currently enrolled Face ID or Touch ID.
-- Windows: Windows Hello, deriving a key from its signature over a fixed, per-vault challenge. Windows
-  Hello also accepts a PIN.
+- Windows: Windows Hello, deriving a key from its signature over a random challenge, made for each vault
+  when this is turned on. That key encrypts a copy of the vault key, which is saved with DPAPI and works
+  after a restart. Windows Hello also accepts a PIN. If Hello can only confirm the user and not sign, it
+  works like Linux below: only until the app closes.
 - Linux: polkit, through the `polkit-qt6-1` library. KDE shows its standard authentication popup, which
   accepts a fingerprint if the system is set up for it.
   - Install a policy file with our own unlock action in `/usr/share/polkit-1/actions/`. Use `auth_self`
@@ -310,11 +312,11 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
 
 | Milestone | State |
 |---|---|
-| 1. Skeleton | Built. The CI builds haven't run yet |
-| 2. Core library | Built and tested on Linux |
+| 1. Skeleton | Done. GitHub builds and tests the app on Linux and Windows |
+| 2. Core library | Built and tested on Linux and Windows |
 | 3. Basic UI | Built. Not yet tried with real KWallet and polkit. No QR code scanning |
 | 4. Enpass import | Built. The format hasn't been checked against a real export |
-| 5. Windows | Not started, apart from a CI build of the core |
+| 5. Windows | App and installer built by GitHub, and tests run there. Windows Hello, locking and the browser connection haven't been tried on a real PC. The installer isn't signed |
 | 6. OneDrive | Built. Tested only against a fake server. Needs a Microsoft client ID |
 | 7. Android | Not started |
 | 8. Passkeys and extension | Built for Linux, tested in Edge on a local page. Not tried in Firefox or on real sites |

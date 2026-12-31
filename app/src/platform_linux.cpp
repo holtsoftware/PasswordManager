@@ -36,6 +36,13 @@ public:
         });
         job->start();
     }
+    void remove(const QString& name) override
+    {
+        auto* job = new QKeychain::DeletePasswordJob(appId);
+        job->setInsecureFallback(false);
+        job->setKey(name);
+        job->start();
+    }
 };
 
 class PolkitAuth : public SystemAuth {

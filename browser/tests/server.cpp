@@ -20,6 +20,7 @@ struct MemoryStore : SecretStore {
     {
         QTimer::singleShot(0, [done, v = values.value(n)] { done(v, {}); });
     }
+    void remove(const QString&) override {}
 };
 struct NoAuth : SystemAuth {
     bool available() override { return false; }

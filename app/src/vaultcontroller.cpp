@@ -1,6 +1,8 @@
 #include "vaultcontroller.h"
+#include "keyseal.h"
 
 #include <QCoreApplication>
+#include <QDataStream>
 #include <QDir>
 #include <QEvent>
 #include <QPointer>
@@ -8,6 +10,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimeZone>
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <chrono>
@@ -72,6 +75,9 @@ QByteArray toBytes(const pm_secret* s)
     const pm_bytes b = pm_secret_data(s);
     return QByteArray(reinterpret_cast<const char*>(b.data), static_cast<qsizetype>(b.len));
 }
+
+QString sealedName(const QString& data) { return u"unlock-key-"_s + data; }
+constexpr quint32 sealedVersion = 1;
 
 std::shared_ptr<pm_secret> shared(Secret s) { return std::shared_ptr<pm_secret>(std::move(s)); }
 
@@ -262,7 +268,8 @@ bool VaultController::closeVault()
     if (busy_)
         return false;
     lock();
-    dropKeptKey();
+    keptKey_.reset();
+    sealedKey_ = {}; // the saved copy stays, for when this vault is opened again
     Q_EMIT closing();
     vault_.reset();
     clearError();
@@ -325,6 +332,7 @@ void VaultController::openLocalVault()
     vault_ = std::move(vault);
     // Even on failure: never offer to set up a new vault over one that can't be opened right now.
     setStatus(Locked);
+    loadSealedKey();
     if (status != PM_OK)
         reportError(status);
 }
@@ -468,6 +476,7 @@ void VaultController::unlocked()
     clearError();
     refresh();
     setStatus(Unlocked);
+    makeSealedKey();
     syncRegularly_.start();
     idle_.start();
     if (!usesOneDrive() || oneDriveReady_)
@@ -508,7 +517,11 @@ void VaultController::unlock(const QString& password)
                     return reportError(status);
                 }
                 lastPassword_ = QDateTime::currentDateTimeUtc();
-                dropKeptKey();
+                keptKey_.reset();
+                if (!sealedKey_.isEmpty()) {
+                    sealedKey_.lastPassword = lastPassword_;
+                    saveSealedKey();
+                }
                 unlocked();
             });
     });
@@ -528,7 +541,7 @@ void VaultController::lock()
     idle_.stop();
     pm_vault_cancel_sync(vault_.get());
     keptKey_.reset();
-    if (systemUnlockEnabled())
+    if (systemUnlockEnabled() && !usesSealedKey())
         pm_vault_export_key(vault_.get(), out(keptKey_));
     pm_vault_lock(vault_.get());
     clipboard_.clearSecret();
@@ -543,6 +556,10 @@ void VaultController::lock()
 void VaultController::dropKeptKey()
 {
     keptKey_.reset();
+    if (!sealedKey_.isEmpty()) {
+        sealedKey_ = {};
+        store_->remove(sealedName(data_));
+    }
     Q_EMIT systemUnlockChanged();
 }
 
@@ -554,13 +571,24 @@ bool VaultController::systemUnlockEnabled() const
 void VaultController::setSystemUnlockEnabled(bool enabled)
 {
     QSettings().setValue(u"unlock/system"_s, enabled);
-    if (!enabled)
+    if (!enabled) {
         keptKey_.reset();
+        sealedKey_ = {};
+        if (auth_->canSign())
+            for (const Known& k : known())
+                store_->remove(sealedName(k.data));
+    } else if (status_ == Unlocked) {
+        makeSealedKey();
+    }
     Q_EMIT systemUnlockChanged();
 }
 
 bool VaultController::systemUnlockReady() const
 {
+    if (usesSealedKey()) {
+        const qint64 days = sealedKey_.lastPassword.daysTo(QDateTime::currentDateTimeUtc());
+        return status_ == Locked && vault_ && !sealedKey_.isEmpty() && days >= 0 && days < maxDaysWithoutPassword;
+    }
     return status_ == Locked && keptKey_ && lastPassword_.daysTo(QDateTime::currentDateTimeUtc()) < maxDaysWithoutPassword;
 }
 
@@ -570,6 +598,8 @@ void VaultController::unlockWithSystem()
         return;
     clearError();
     setBusy(true);
+    if (usesSealedKey())
+        return unlockWithSealedKey();
     auth_->authenticate([this](bool ok) {
         setBusy(false);
         if (!ok) {
@@ -584,6 +614,106 @@ void VaultController::unlockWithSystem()
         if (status != PM_OK)
             return reportError(status);
         unlocked();
+    });
+}
+
+void VaultController::loadSealedKey()
+{
+    sealedKey_ = {};
+    if (!usesSealedKey())
+        return;
+    store_->read(sealedName(data_), [this, data = data_](const QByteArray& bytes, const QString& error) {
+        if (!error.isEmpty() || data != data_ || !sealedKey_.isEmpty() || !usesSealedKey())
+            return;
+        QDataStream s(bytes);
+        s.setVersion(QDataStream::Qt_6_5);
+        quint32 version = 0;
+        qint64 time = 0;
+        SealedKey k;
+        s >> version >> time >> k.challenge >> k.sealed;
+        if (s.status() != QDataStream::Ok || version != sealedVersion)
+            return;
+        k.lastPassword = QDateTime::fromSecsSinceEpoch(time, QTimeZone::UTC);
+        sealedKey_ = k;
+        Q_EMIT systemUnlockChanged();
+    });
+}
+
+void VaultController::saveSealedKey()
+{
+    QByteArray bytes;
+    QDataStream s(&bytes, QIODevice::WriteOnly);
+    s.setVersion(QDataStream::Qt_6_5);
+    s << sealedVersion << sealedKey_.lastPassword.toSecsSinceEpoch() << sealedKey_.challenge << sealedKey_.sealed;
+    store_->write(sealedName(data_), bytes, [](const QString&) {}); // without it, the master password still works
+}
+
+// Doesn't set `busy`: a prompt that nobody answers must not keep the vault from locking.
+void VaultController::makeSealedKey()
+{
+    if (!usesSealedKey() || sealing_ || !sealedKey_.isEmpty())
+        return;
+    const QByteArray challenge = randomBytes(32);
+    if (challenge.isEmpty())
+        return;
+    sealing_ = true;
+    const QPointer<VaultController> self(this);
+    auth_->signature(challenge, true, [self, challenge, data = data_](QByteArray signature) {
+        if (!self)
+            return;
+        self->sealing_ = false;
+        // By now it may have been locked, switched or turned off.
+        Secret key;
+        if (data == self->data_ && self->status_ == Unlocked && self->usesSealedKey()) {
+            if (signature.isEmpty()) {
+                self->setError(tr("%1 wasn't set up. You'll be asked again after unlocking with your master password.").arg(systemUnlockName()));
+            } else if (pm_vault_export_key(self->vault_.get(), out(key)) == PM_OK) {
+                QByteArray plain = toBytes(key.get());
+                if (!self->lastPassword_.isValid())
+                    self->lastPassword_ = QDateTime::currentDateTimeUtc();
+                self->sealedKey_ = {self->lastPassword_, challenge, sealKey(plain, signature, data.toUtf8())};
+                wipe(plain);
+                if (!self->sealedKey_.isEmpty())
+                    self->saveSealedKey();
+            }
+        }
+        wipe(signature);
+        Q_EMIT self->systemUnlockChanged();
+    });
+}
+
+void VaultController::unlockWithSealedKey()
+{
+    const QPointer<VaultController> self(this);
+    auth_->signature(sealedKey_.challenge, false, [self](QByteArray signature) {
+        if (!self)
+            return;
+        self->setBusy(false);
+        if (signature.isEmpty()) {
+            if (++self->failures_ >= maxFailures)
+                self->dropKeptKey();
+            return self->setError(tr("Authentication was cancelled or failed."));
+        }
+        if (!self->systemUnlockReady())
+            return wipe(signature);
+        QByteArray plain = openSealedKey(self->sealedKey_.sealed, signature, self->data_.toUtf8());
+        wipe(signature);
+        pm_status status = PM_ERR_WRONG_CREDENTIALS;
+        if (!plain.isEmpty()) {
+            Secret key;
+            status = pm_secret_create({reinterpret_cast<const uint8_t*>(plain.constData()), static_cast<size_t>(plain.size())}, out(key));
+            wipe(plain);
+            if (status == PM_OK)
+                status = pm_vault_unlock_with_key(self->vault_.get(), key.get());
+        }
+        if (status == PM_ERR_WRONG_CREDENTIALS || status == PM_ERR_KEY_CHANGED) { // set up again, or the vault has a new key
+            self->dropKeptKey();
+            return self->setError(tr("%1 can't open this vault anymore. Use your master password.").arg(systemUnlockName()));
+        }
+        if (status != PM_OK)
+            return self->reportError(status);
+        self->lastPassword_ = self->sealedKey_.lastPassword;
+        self->unlocked();
     });
 }
 

@@ -1,8 +1,11 @@
 #include "browserbridge.h"
 #include "clipboard.h"
+#include "keyseal.h"
 #include "vaultcontroller.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImageReader>
@@ -37,11 +40,31 @@ struct TestStore : SecretStore {
     {
         QTimer::singleShot(0, [=] { done(wallet.value(n), wallet.contains(n) ? QString() : u"no key"_s); });
     }
+    void remove(const QString& n) override { wallet.remove(n); }
 };
 struct TestAuth : SystemAuth {
     bool available() override { return true; }
     void authenticate(std::function<void(bool)> done) override { QTimer::singleShot(0, [done] { done(approve); }); }
 };
+// Like Windows Hello: signs with a key that stays in the device.
+QByteArray deviceKey = "device";
+int prompts = 0;
+bool answer = true; // false: the prompt stays open
+std::function<void()> pending;
+struct SigningAuth : TestAuth {
+    bool canSign() override { return true; }
+    void signature(const QByteArray& challenge, bool, std::function<void(QByteArray)> done) override
+    {
+        ++prompts;
+        const auto reply = [=] { done(approve ? QCryptographicHash::hash(deviceKey + challenge, QCryptographicHash::Sha512) : QByteArray()); };
+        if (answer)
+            QTimer::singleShot(0, reply);
+        else
+            pending = reply;
+    }
+};
+std::unique_ptr<VaultController> makeSigning() { return std::make_unique<VaultController>(std::make_unique<TestStore>(), std::make_unique<SigningAuth>()); }
+QStringList sealedKeys() { return wallet.keys().filter(u"unlock-key-"_s); }
 std::unique_ptr<VaultController> make() { return std::make_unique<VaultController>(std::make_unique<TestStore>(), std::make_unique<TestAuth>()); }
 
 const QString password = u"correct horse battery"_s;
@@ -191,6 +214,131 @@ private Q_SLOTS:
         QVERIFY(!c->systemUnlockReady()); // too many failures
         approve = true;
         c->setSystemUnlockEnabled(false);
+    }
+
+    void sealing()
+    {
+        const QByteArray value(32, 'v'), sealed = sealKey(value, "secret", "vault");
+        QVERIFY(!sealed.isEmpty() && !sealed.contains(value));
+        QVERIFY(sealed != sealKey(value, "secret", "vault"));
+        QCOMPARE(openSealedKey(sealed, "secret", "vault"), value);
+        QVERIFY(openSealedKey(sealed, "other", "vault").isEmpty());
+        QVERIFY(openSealedKey(sealed, "secret", "another vault").isEmpty());
+        QVERIFY(openSealedKey(sealed, {}, "vault").isEmpty());
+        QVERIFY(sealKey(value, {}, "vault").isEmpty()); // never with an empty secret
+        for (qsizetype i = 0; i < sealed.size(); ++i) {
+            QByteArray bad = sealed;
+            bad[i] = static_cast<char>(bad[i] ^ 1);
+            QVERIFY(openSealedKey(bad, "secret", "vault").isEmpty());
+            QVERIFY(openSealedKey(sealed.first(i), "secret", "vault").isEmpty());
+        }
+    }
+
+    void signedUnlock()
+    {
+        const auto unlockWithPassword = [](VaultController& c) {
+            c.unlock(password);
+            QTRY_COMPARE_WITH_TIMEOUT(c.status(), VaultController::Unlocked, 20000);
+        };
+        auto c = makeSigning();
+        unlockWithPassword(*c);
+        QVERIFY(sealedKeys().isEmpty()); // off by default
+        c->setSystemUnlockEnabled(true);
+        QTRY_COMPARE(sealedKeys().size(), 1);
+        const QString name = sealedKeys().first();
+        idle(*c);
+        c.reset();
+
+        c = makeSigning(); // works right after a start
+        QTRY_VERIFY(c->systemUnlockReady());
+        c->unlockWithSystem();
+        QTRY_COMPARE(c->status(), VaultController::Unlocked);
+        QCOMPARE(c->entries()->rowCount(), 1);
+        idle(*c);
+        c->lock();
+        QVERIFY(c->systemUnlockReady());
+
+        // Too long since the master password, or a clock that went backwards.
+        const QByteArray saved = wallet[name];
+        const auto withAge = [&](int days) {
+            QDataStream in(saved);
+            quint32 version;
+            qint64 time;
+            QByteArray challenge, sealed, changed;
+            in >> version >> time >> challenge >> sealed;
+            QDataStream(&changed, QIODevice::WriteOnly) << version << time - days * qint64(86400) << challenge << sealed;
+            return changed;
+        };
+        for (const auto& [days, ready] : {std::pair{13, true}, {14, false}, {-2, false}}) {
+            c.reset();
+            wallet[name] = withAge(days);
+            c = makeSigning();
+            QTest::qWait(50);
+            QCOMPARE(c->systemUnlockReady(), ready);
+        }
+        c.reset();
+        wallet[name] = "damaged";
+        c = makeSigning();
+        QTest::qWait(50);
+        QVERIFY(!c->systemUnlockReady());
+
+        // The master password makes a new one, and later only updates its time.
+        unlockWithPassword(*c);
+        QTRY_VERIFY(wallet[name] != "damaged");
+        idle(*c);
+        c->lock();
+        const int before = prompts;
+        unlockWithPassword(*c);
+        idle(*c);
+        c->lock();
+        QCOMPARE(prompts, before);
+
+        // The system's key was replaced.
+        deviceKey = "new device";
+        c->unlockWithSystem();
+        QTRY_VERIFY(!c->isBusy());
+        QCOMPARE(c->status(), VaultController::Locked);
+        QVERIFY(!c->error().isEmpty());
+        QVERIFY(!c->systemUnlockReady() && sealedKeys().isEmpty());
+
+        // Refusing five times deletes it.
+        unlockWithPassword(*c);
+        QTRY_COMPARE(sealedKeys().size(), 1);
+        idle(*c);
+        c->lock();
+        approve = false;
+        for (int i = 0; i < 5; ++i) {
+            QVERIFY(c->systemUnlockReady());
+            c->unlockWithSystem();
+            QTRY_VERIFY(!c->isBusy());
+            QCOMPARE(c->status(), VaultController::Locked);
+        }
+        approve = true;
+        QVERIFY(!c->systemUnlockReady() && sealedKeys().isEmpty());
+
+        // A prompt that nobody answers doesn't stop the vault from locking, and a late answer does nothing.
+        answer = false;
+        unlockWithPassword(*c);
+        idle(*c);
+        c->lock();
+        QCOMPARE(c->status(), VaultController::Locked);
+        QVERIFY(pending);
+        std::exchange(pending, {})();
+        QVERIFY(sealedKeys().isEmpty());
+        answer = true;
+
+        // Another vault leaves it alone. Turning it off deletes it.
+        unlockWithPassword(*c);
+        QTRY_COMPARE(sealedKeys().size(), 1);
+        idle(*c);
+        c->addAnother();
+        QCOMPARE(c->status(), VaultController::Setup);
+        QCOMPARE(sealedKeys().size(), 1);
+        c.reset();
+        c = makeSigning();
+        QTRY_VERIFY(c->systemUnlockReady());
+        c->setSystemUnlockEnabled(false);
+        QVERIFY(!c->systemUnlockReady() && sealedKeys().isEmpty());
     }
 
     void passwordAndSecretKey()
@@ -573,6 +721,9 @@ private Q_SLOTS:
         QVERIFY(value.isEmpty());
         store->read(u"missing"_s, [&](const QByteArray&, const QString& e) { error = e + u"!"_s; });
         QTRY_VERIFY(error.size() > 1 && error.endsWith(u'!'));
+        store->remove(u"test"_s);
+        QVERIFY(!QFile::exists(dir.filePath(u"test"_s)));
+        createSystemAuth()->canSign(); // whatever the answer, asking has to work
     }
 #endif
 

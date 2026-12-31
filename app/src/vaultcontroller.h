@@ -34,6 +34,7 @@ class VaultController : public QObject {
     Q_PROPERTY(bool oneDriveReady READ oneDriveReady NOTIFY oneDriveChanged) // signed in
     Q_PROPERTY(bool oneDriveSignInNeeded READ oneDriveSignInNeeded NOTIFY oneDriveChanged) // for the current vault
     Q_PROPERTY(bool systemUnlockSupported READ systemUnlockSupported CONSTANT)
+    Q_PROPERTY(bool systemUnlockAfterRestart READ systemUnlockAfterRestart CONSTANT)
     Q_PROPERTY(QString systemUnlockName READ systemUnlockName CONSTANT)
     Q_PROPERTY(bool systemUnlockEnabled READ systemUnlockEnabled WRITE setSystemUnlockEnabled NOTIFY systemUnlockChanged)
     Q_PROPERTY(bool systemUnlockReady READ systemUnlockReady NOTIFY systemUnlockChanged) // can be used right now
@@ -61,6 +62,7 @@ public:
     bool oneDriveReady() const { return oneDriveReady_; }
     bool oneDriveSignInNeeded() const { return usesOneDrive() && oneDrive_->signInNeeded(); }
     bool systemUnlockSupported() const { return auth_->available(); }
+    bool systemUnlockAfterRestart() const { return auth_->canSign(); }
     static QString systemUnlockName() { return systemAuthName(); }
     bool systemUnlockEnabled() const;
     void setSystemUnlockEnabled(bool enabled);
@@ -154,6 +156,17 @@ private:
     void unlocked();
     void refresh();
     void dropKeptKey();
+    // Unlocking with a saved copy of the vault key, encrypted with a signature from the system.
+    struct SealedKey {
+        QDateTime lastPassword; // when the master password was last used
+        QByteArray challenge, sealed;
+        bool isEmpty() const { return sealed.isEmpty(); }
+    };
+    bool usesSealedKey() const { return systemUnlockEnabled() && auth_->canSign(); }
+    void loadSealedKey();
+    void saveSealedKey();
+    void makeSealedKey();
+    void unlockWithSealedKey();
     // Runs `work` in the background and `done` with its result on the UI thread.
     template <class Work, class Done>
     void run(Work work, Done done);
@@ -174,6 +187,8 @@ private:
     std::shared_ptr<pm_import> import_;
     QString importFile_;
     pmx::Secret keptKey_; // the vault key while locked, for unlocking through polkit
+    SealedKey sealedKey_;
+    bool sealing_ = false;
     QDateTime lastPassword_;
     int failures_ = 0;
 };

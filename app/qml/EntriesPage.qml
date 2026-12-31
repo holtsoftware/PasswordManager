@@ -97,7 +97,9 @@ Kirigami.ScrollablePage {
     Kirigami.PromptDialog {
         id: fingerprintDialog
         title: qsTr("Unlock with %1?").arg(Vault.systemUnlockName)
-        subtitle: Qt.platform.os === "windows"
+        subtitle: Vault.systemUnlockAfterRestart
+            ? qsTr("%1 can then unlock the vault instead of your master password. That can be your face, your fingerprint or your PIN.\n\nYour master password always works too, and you'll need it at least every 14 days.").arg(Vault.systemUnlockName)
+            : Qt.platform.os === "windows"
             ? qsTr("After you've unlocked once with your master password, Windows Hello can unlock the vault again until you close the app. That can be your face, your fingerprint or your PIN.\n\nThis makes a locked vault less protected, because its key stays in memory while it's locked.")
             : qsTr("After you've unlocked once with your master password, your fingerprint or your login password can unlock the vault again until you close the app.\n\nWhile it is locked, the key stays in this computer's memory, so a locked vault is a little less protected.")
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel

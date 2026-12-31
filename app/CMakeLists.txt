@@ -1,3 +1,5 @@
+find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
+
 # Everything but main(), so tests can use it too.
 qt_add_library(pmapp STATIC)
 qt_add_qml_module(pmapp
@@ -10,6 +12,7 @@ qt_add_qml_module(pmapp
         src/clipboard.cpp src/clipboard.h
         src/entryeditor.cpp src/entryeditor.h
         src/entrymodel.cpp src/entrymodel.h
+        src/keyseal.cpp src/keyseal.h
         src/onedrive.cpp src/onedrive.h
         src/platform.h
         src/pm.h
@@ -28,7 +31,7 @@ qt_add_resources(pmapp appicon PREFIX / BASE data FILES data/io.github.holtsoftw
 target_include_directories(pmapp PUBLIC src PRIVATE ../browser)
 target_link_libraries(pmapp
     PUBLIC pmcore Qt6::Concurrent Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
-    PRIVATE Qt6::Network Qt6::NetworkAuth KF6::Kirigami)
+    PRIVATE Qt6::Network Qt6::NetworkAuth KF6::Kirigami OpenSSL::Crypto)
 if(WIN32)
     target_sources(pmapp PRIVATE src/platform_win.cpp)
     target_link_libraries(pmapp PRIVATE KF6::BreezeIcons crypt32 wtsapi32 runtimeobject)

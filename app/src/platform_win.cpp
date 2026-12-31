@@ -20,9 +20,13 @@
 #include <userconsentverifierinterop.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Security.Credentials.UI.h>
+#include <winrt/Windows.Security.Credentials.h>
+#include <winrt/Windows.Security.Cryptography.h>
+#include <winrt/Windows.Storage.Streams.h>
 
 using namespace Qt::StringLiterals;
 namespace hello = winrt::Windows::Security::Credentials::UI;
+namespace credentials = winrt::Windows::Security::Credentials;
 using HelloResult = winrt::Windows::Foundation::IAsyncOperation<hello::UserConsentVerificationResult>;
 
 namespace {
@@ -41,6 +45,7 @@ public:
         const QString error = load(name, value);
         QTimer::singleShot(0, [done, value, error] { done(value, error); });
     }
+    void remove(const QString& name) override { QFile::remove(path(name)); }
 
 private:
     static QString path(const QString& name)
@@ -88,6 +93,32 @@ class HelloAuth : public SystemAuth {
 public:
     bool available() override
     {
+        check();
+        return available_;
+    }
+    bool canSign() override
+    {
+        check();
+        return available_ && canSign_;
+    }
+    void signature(const QByteArray& challenge, bool create, std::function<void(QByteArray)> done) override
+    {
+        // The prompt belongs to another program, which may only come to the front if we allow it.
+        AllowSetForegroundWindow(ASFW_ANY);
+        // On its own thread, as waiting isn't allowed on the UI thread.
+        std::thread([challenge, create, done] {
+            QByteArray result;
+            try {
+                winrt::init_apartment();
+                result = sign(challenge, create);
+            } catch (const winrt::hresult_error&) {
+            }
+            if (qApp)
+                QMetaObject::invokeMethod(qApp, [done, result] { done(result); }, Qt::QueuedConnection);
+        }).detach();
+    }
+    void check()
+    {
         if (!checked_) {
             checked_ = true;
             // On its own thread, as waiting isn't allowed on the UI thread.
@@ -95,11 +126,11 @@ public:
                 try {
                     winrt::init_apartment();
                     available_ = hello::UserConsentVerifier::CheckAvailabilityAsync().get() == hello::UserConsentVerifierAvailability::Available;
+                    canSign_ = credentials::KeyCredentialManager::IsSupportedAsync().get();
                 } catch (const winrt::hresult_error&) {
                 }
             }).join();
         }
-        return available_;
     }
     void authenticate(std::function<void(bool)> done) override
     {
@@ -126,8 +157,28 @@ public:
     }
 
 private:
+    static QByteArray sign(const QByteArray& challenge, bool create)
+    {
+        const winrt::hstring name = L"holtsoftware.passwordmanager";
+        auto found = credentials::KeyCredentialManager::OpenAsync(name).get();
+        if (create && found.Status() == credentials::KeyCredentialStatus::NotFound)
+            found = credentials::KeyCredentialManager::RequestCreateAsync(name, credentials::KeyCredentialCreationOption::FailIfExists).get();
+        if (found.Status() != credentials::KeyCredentialStatus::Success)
+            return {};
+        using winrt::Windows::Security::Cryptography::CryptographicBuffer;
+        const auto* data = reinterpret_cast<const uint8_t*>(challenge.constData());
+        const auto signedData = found.Credential()
+            .RequestSignAsync(CryptographicBuffer::CreateFromByteArray(winrt::array_view<const uint8_t>(data, data + challenge.size()))).get();
+        if (signedData.Status() != credentials::KeyCredentialStatus::Success)
+            return {};
+        winrt::com_array<uint8_t> bytes;
+        CryptographicBuffer::CopyToByteArray(signedData.Result(), bytes);
+        return QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+    }
+
     bool checked_ = false;
     bool available_ = false;
+    bool canSign_ = false;
 };
 
 // Windows reports a locked screen to a window, so this has a hidden one.
