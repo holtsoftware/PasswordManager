@@ -25,6 +25,8 @@ step "Starting the simulator"
 sim boot "$phone"
 limit 400 xcrun simctl bootstatus "$phone" | tail -1
 sim spawn "$phone" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+sim spawn "$phone" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 # a face for Face ID
+sim spawn "$phone" notifyutil -p com.apple.BiometricKit.enrollmentChanged
 sim install "$phone" "$bundle" || fail "The app can't be installed"
 step "Starting the app"
 started=

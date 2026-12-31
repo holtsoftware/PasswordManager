@@ -49,6 +49,11 @@ final class Walkthrough: XCTestCase {
         }
         sleep(2)
     }
+    func showFace(matching: Bool) {
+        let name = "com.apple.BiometricKit_Sim.pearl." + (matching ? "match" : "nomatch")
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
+        sleep(4)
+    }
     func tapPasswordField(_ index: Int) {
         let fields = app.textFields.matching(NSPredicate(format: "identifier CONTAINS 'PasswordField'"))
         XCTAssertGreaterThan(fields.count, index)
@@ -88,5 +93,33 @@ final class Walkthrough: XCTestCase {
         pressReturn()
         XCTAssertTrue(element("Add").waitForExistence(timeout: 60))
         shot("8-unlocked")
+
+        // Turn on Face ID. try-app.sh has given the simulator a face.
+        tap("More Actions")
+        shot("9-menu")
+        tap("Unlock with Face ID")
+        tap("OK")
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Allow", "OK"] as NSArray)).firstMatch
+        if allow.waitForExistence(timeout: 10) { allow.tap() } // iOS asks once whether the app may use it
+        sleep(2)
+        showFace(matching: true)
+        shot("10-face-id-on")
+
+        app.terminate()
+        app.launch()
+        tap("Unlock with Face ID", wait: 60)
+        sleep(2)
+        XCTAssertFalse(element("Add").exists, "It opened without asking for a face")
+        shot("11-asking")
+        showFace(matching: false)
+        shot("12-wrong-face")
+        XCTAssertFalse(element("Add").exists, "A wrong face opened the vault")
+        let again = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Try Face ID Again"]
+        if again.waitForExistence(timeout: 5) { again.tap() } else { tap("Unlock with Face ID") }
+        sleep(2)
+        showFace(matching: true)
+        XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault")
+        shot("13-unlocked-with-face")
     }
 }

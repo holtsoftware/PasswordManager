@@ -103,17 +103,42 @@ private:
         wipe(secret);
         return SecItemAdd((__bridge CFDictionaryRef)add, nullptr) == errSecSuccess;
     }
-    static QByteArray sign(const QByteArray& challenge, bool create, NSString* why)
+    static bool secretExists()
     {
         LAContext* context = [[LAContext alloc] init];
-        context.localizedReason = why;
+        context.interactionNotAllowed = YES; // only look, without asking the user
+        NSMutableDictionary* query = item(u"unlock"_s);
+        query[(__bridge id)kSecUseAuthenticationContext] = context;
+        return SecItemCopyMatching((__bridge CFDictionaryRef)query, nullptr) != errSecItemNotFound;
+    }
+    static bool confirm(LAContext* context, NSString* why) // waits for the user, so never on the main thread
+    {
+        __block bool confirmed = false;
+        dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+                localizedReason:why
+                          reply:^(BOOL ok, NSError*) {
+                              confirmed = ok;
+                              dispatch_semaphore_signal(answered);
+                          }];
+        dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
+        return confirmed;
+    }
+    static QByteArray sign(const QByteArray& challenge, bool create, NSString* why)
+    {
+        // Without the secret, answer with a signature that doesn't fit, so the app discards what was made with the lost one.
+        if (!create && !secretExists())
+            return randomBytes(32);
+        LAContext* context = [[LAContext alloc] init];
+        if (!confirm(context, why))
+            return {};
+        // The Keychain checks this itself too, and accepts the answer just given.
         NSMutableDictionary* query = item(u"unlock"_s);
         query[(__bridge id)kSecReturnData] = @YES;
         query[(__bridge id)kSecUseAuthenticationContext] = context;
         CFTypeRef found = nullptr;
         OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
         if (status == errSecItemNotFound) {
-            // Without it, answer with a signature that doesn't fit, so the app discards what was made with the lost one.
             if (!create)
                 return randomBytes(32);
             if (!makeSecret())
