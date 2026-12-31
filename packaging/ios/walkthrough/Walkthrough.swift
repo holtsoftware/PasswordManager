@@ -102,24 +102,27 @@ final class Walkthrough: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(
             NSPredicate(format: "label IN %@", ["Allow", "OK"] as NSArray)).firstMatch
         if allow.waitForExistence(timeout: 10) { allow.tap() } // iOS asks once whether the app may use it
-        sleep(2)
+        sleep(5)
+        shot("10-asking-first-time")
         showFace(matching: true)
-        shot("10-face-id-on")
+        shot("11-face-id-on")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'set up'")).firstMatch.exists,
+                       "Face ID couldn't be turned on")
 
         app.terminate()
         app.launch()
         tap("Unlock with Face ID", wait: 60)
         sleep(2)
         XCTAssertFalse(element("Add").exists, "It opened without asking for a face")
-        shot("11-asking")
+        shot("12-asking")
         showFace(matching: false)
-        shot("12-wrong-face")
+        shot("13-wrong-face")
         XCTAssertFalse(element("Add").exists, "A wrong face opened the vault")
         let again = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Try Face ID Again"]
         if again.waitForExistence(timeout: 5) { again.tap() } else { tap("Unlock with Face ID") }
         sleep(2)
         showFace(matching: true)
         XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault")
-        shot("13-unlocked-with-face")
+        shot("14-unlocked-with-face")
     }
 }

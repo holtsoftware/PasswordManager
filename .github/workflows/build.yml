@@ -247,6 +247,8 @@ jobs:
   ios-app:
     runs-on: macos-15-intel # Qt's libraries for the simulator are for Intel only
     env:
+      HOMEBREW_NO_AUTO_UPDATE: 1 # it takes minutes
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
       KF_VERSION: v6.24.0
     steps:
       - uses: actions/checkout@v7

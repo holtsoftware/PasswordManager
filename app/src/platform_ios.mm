@@ -101,7 +101,10 @@ private:
         add[(__bridge id)kSecAttrAccessControl] = (__bridge_transfer id)access;
         add[(__bridge id)kSecValueData] = secret.toNSData();
         wipe(secret);
-        return SecItemAdd((__bridge CFDictionaryRef)add, nullptr) == errSecSuccess;
+        const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, nullptr);
+        if (status != errSecSuccess)
+            qWarning("Keychain: %s", qPrintable(message(status)));
+        return status == errSecSuccess;
     }
     static bool secretExists()
     {
@@ -117,8 +120,10 @@ private:
         dispatch_semaphore_t answered = dispatch_semaphore_create(0);
         [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
                 localizedReason:why
-                          reply:^(BOOL ok, NSError*) {
+                          reply:^(BOOL ok, NSError* error) {
                               confirmed = ok;
+                              if (!ok)
+                                  qWarning("Face ID or Touch ID: %s", qPrintable(QString::fromNSString(error.description)));
                               dispatch_semaphore_signal(answered);
                           }];
         dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
@@ -145,8 +150,10 @@ private:
                 return {};
             status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
         }
-        if (status != errSecSuccess)
+        if (status != errSecSuccess) {
+            qWarning("Keychain: %s", qPrintable(message(status)));
             return {};
+        }
         QByteArray secret = QByteArray::fromNSData((__bridge_transfer NSData*)found);
         const QByteArray result = QMessageAuthenticationCode::hash(challenge, secret, QCryptographicHash::Sha256);
         wipe(secret);

@@ -12,7 +12,8 @@ limit() { perl -e 'alarm shift; exec @ARGV or die "$!\n"' "$@"; } # stops a comm
 sim() { limit 120 xcrun simctl "$@"; }
 fail() {
     step "$1"
-    sim spawn "$phone" log show --last 10m --style compact --predicate 'process == "passwordmanager"' > "$out/log.txt" 2>&1
+    sim spawn "$phone" log show --last 10m --style compact \
+        --predicate 'process IN {"passwordmanager", "coreauthd", "biometrickitd"} OR eventMessage CONTAINS "pearl"' > "$out/log.txt" 2>&1
     grep -iE 'error|fault|exception' "$out/log.txt" | tail -15 | cut -c1-300
     cp "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$out" 2>/dev/null
     exit 1
@@ -43,23 +44,9 @@ sim terminate "$phone" $app
 
 cd "$here/walkthrough" || exit 1
 xcodegen generate --quiet || exit 1
-walkthrough() { # name of this try
-    step "Walkthrough: $1"
-    mkdir -p "$out/$1"
-    TEST_RUNNER_OUT="$out/$1" limit 600 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
-        -destination "id=$phone" -parallel-testing-enabled NO > "$out/$1/output.txt" 2>&1
-    result=$?
-    grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/$1/output.txt" | cut -c1-300 | head -20
-    step "Finished with $result"
-    return $result
-}
-walkthrough first && exit 0
-# Perhaps for want of a keyboard on the screen. The Simulator app can turn that on, but takes a lot of the machine.
-sim uninstall "$phone" $app
-sim install "$phone" "$bundle"
-defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$phone" "<dict><key>ConnectHardwareKeyboard</key><false/></dict>"
-step "Opening the Simulator app"
-limit 60 open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$phone"
-sleep 20
-walkthrough second || fail "The walkthrough failed"
+step "Walkthrough"
+TEST_RUNNER_OUT="$out" limit 900 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
+    -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough.txt" 2>&1
+result=$?
+grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/walkthrough.txt" | cut -c1-300 | head -20
+[ $result = 0 ] || fail "The walkthrough failed with $result"
