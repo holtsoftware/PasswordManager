@@ -12,7 +12,7 @@ using crypto::Bytes;
 using crypto::View;
 
 namespace {
-const Bytes user{1, 2, 3}, challenge{0xFB, 0xFF, 0x00, 0x10};
+const Bytes user_id{1, 2, 3}, challenge{0xFB, 0xFF, 0x00, 0x10};
 std::string str(View b) { return {b.begin(), b.end()}; }
 Bytes hash(View v)
 {
@@ -51,7 +51,7 @@ TEST_CASE("Only the right websites may use a passkey")
 
 TEST_CASE("A website can register a passkey and check a login")
 {
-    const Passkey key = decode_passkey(encode_passkey(create_passkey("example.com", user, "adam", "Adam")));
+    const Passkey key = decode_passkey(encode_passkey(create_passkey("example.com", user_id, "adam", "Adam")));
     const auto made = answer_create(key, "https://login.example.com", challenge, true);
     CHECK(str(made.client_data_json)
           == R"({"type":"webauthn.create","challenge":"-_8AEA","origin":"https://login.example.com","crossOrigin":false})");
@@ -93,13 +93,13 @@ TEST_CASE("A website can register a passkey and check a login")
 
 TEST_CASE("Damaged passkeys are rejected")
 {
-    const auto good = encode_passkey(create_passkey("example.com", user, "a", "A"));
+    const auto good = encode_passkey(create_passkey("example.com", user_id, "a", "A"));
     for (std::size_t n = 0; n < good.size(); ++n)
         CHECK_THROWS_AS(decode_passkey({good.data(), n}), Error);
     auto key = decode_passkey(good);
     key.private_key.resize(10);
-    CHECK_THROWS_AS(answer_get(key, "https://example.com", user, true), Error);
+    CHECK_THROWS_AS(answer_get(key, "https://example.com", user_id, true), Error);
     key = decode_passkey(good);
     key.algorithm = -49; // one that a later version may add
-    CHECK_THROWS_AS(answer_get(key, "https://example.com", user, true), Error);
+    CHECK_THROWS_AS(answer_get(key, "https://example.com", user_id, true), Error);
 }
