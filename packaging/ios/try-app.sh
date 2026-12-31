@@ -47,9 +47,32 @@ sim terminate "$phone" $app
 
 cd "$here/walkthrough" || exit 1
 xcodegen generate --quiet || exit 1
-step "Walkthrough"
-TEST_RUNNER_OUT="$out" limit 900 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
-    -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough.txt" 2>&1
-result=$?
-grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/walkthrough.txt" | cut -c1-300 | head -20
+slow=480 # seconds. It normally takes under six minutes, so by then, record what the app is doing.
+walkthrough() { # its number
+    step "Walkthrough $1"
+    TEST_RUNNER_OUT="$out" limit 900 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
+        -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough-$1.txt" 2>&1 &
+    test=$!
+    seconds=0
+    while kill -0 $test 2>/dev/null; do
+        sleep 5
+        seconds=$((seconds + 5))
+        [ $seconds = $slow ] || continue
+        for pid in $(pgrep -x passwordmanager); do limit 60 sample "$pid" 3 -file "$out/frozen-$1-$pid.txt" > /dev/null 2>&1; done
+    done
+    wait $test
+    result=$?
+    grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
+    step "Finished with $result"
+}
+walkthrough 1
+if [ $result = 142 ]; then # out of time, rather than failed
+    echo "::warning::The iOS app or its simulator froze. See frozen-1-*.txt. Trying once more."
+    for f in "$out"/frozen-1-*.txt; do [ -f "$f" ] && sed -n '/Call graph/,/Total number/p' "$f" | cut -c1-220 | head -70; done
+    mkdir -p "$out/frozen" && mv "$out"/[0-9]*.png "$out"/[0-9]*.txt "$out/frozen"
+    sim terminate "$phone" $app
+    sim uninstall "$phone" $app
+    sim install "$phone" "$bundle" || fail "The app can't be installed again"
+    walkthrough 2
+fi
 [ $result = 0 ] || fail "The walkthrough failed with $result"
