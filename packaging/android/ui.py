@@ -14,6 +14,7 @@ def adb(*args):
 wanted = sys.argv[1].lower()
 end = time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 15)
 seen = set()
+width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 while True:
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
     xml = adb("exec-out", "cat", "/sdcard/ui.xml")
@@ -26,7 +27,9 @@ while True:
             if text:
                 seen.add(text)
             if text and wanted in text.lower():
-                x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+                x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
+                if x2 <= x1 or y2 <= y1 or not (0 <= (x1 + x2) // 2 < width and 0 <= (y1 + y2) // 2 < height):
+                    continue  # hidden, or on a page that is out of view
                 adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
                 print(f"tapped {text!r}")
                 sys.exit(0)

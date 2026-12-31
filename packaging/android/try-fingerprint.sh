@@ -26,12 +26,17 @@ adb shell dumpsys fingerprint | grep -m1 -i '"count":[1-9]' || fail "The emulato
 # Turn it on in the app. The vault may have locked by now.
 start_app
 shot app
-$ui "Unlock" 3 && sleep 1
-adb shell input tap 540 1155
-adb shell input text only-a-test-password
-adb shell input keyevent ENTER
-sleep 12
-adb shell input tap 1016 2190 # the menu
+if $ui "Master password" 3; then
+    sleep 1
+    adb shell input text only-a-test-password
+    adb shell input keyevent ENTER
+    sleep 12
+else
+    adb shell input keyevent BACK # from the login's page to the list, which has the menu
+    sleep 3
+fi
+shot list
+$ui "More Actions" 5
 sleep 2
 shot menu
 $ui "Unlock with fingerprint" 8 || fail "The menu has no fingerprint unlock"
