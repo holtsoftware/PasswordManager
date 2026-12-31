@@ -51,6 +51,7 @@ public:
     Q_INVOKABLE void copyOtp(const QString& fieldId);
     Q_INVOKABLE void restoreHistory(int index);
     Q_INVOKABLE bool save();
+    Q_INVOKABLE bool reload(); // back to what is saved, which a sync may have changed
 
 Q_SIGNALS:
     void changed(); // not for a new value, as reloading a form would undo what is typed in its other fields

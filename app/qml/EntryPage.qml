@@ -8,6 +8,20 @@ Kirigami.ScrollablePage {
     id: page
     required property EntryEditor editor
     objectName: "entryPage"
+    // Entries open read-only, so that nothing is changed by accident.
+    property bool editing: false
+    function edit() {
+        if (editor.reload())
+            editing = true;
+    }
+    function cancel() {
+        applicationWindow().leave(() => {
+            if (editor.isNew)
+                return pageStack.pop();
+            editing = false;
+            editor.reload();
+        });
+    }
     title: editor.isNew ? qsTr("New login") : editor.title
 
     function label(field) {
@@ -37,6 +51,8 @@ Kirigami.ScrollablePage {
     property string generated: ""
     property bool used: false
     function hasUnsavedChanges() {
+        if (!editing)
+            return false;
         apply();
         if (!editor.modified)
             return false;
@@ -47,6 +63,7 @@ Kirigami.ScrollablePage {
         apply();
         if (!editor.save())
             return false;
+        editing = false;
         applicationWindow().showPassiveNotification(qsTr("Saved."));
         return true;
     }
@@ -71,25 +88,42 @@ Kirigami.ScrollablePage {
             generated = Vault.generate(Vault.generatorOptions()).password;
             editor.addField("password", generated, true);
         }
-        if (editor.isNew)
+        if (editor.isNew) {
+            editing = true;
             titleField.forceActiveFocus();
+        }
     }
 
     actions: [
         Kirigami.Action {
+            icon.name: "document-edit"
+            text: qsTr("Edit")
+            visible: !page.editing
+            shortcut: "Ctrl+E"
+            onTriggered: page.edit()
+        },
+        Kirigami.Action {
             icon.name: "document-save"
             text: qsTr("Save")
+            visible: page.editing
             shortcut: StandardKey.Save
             onTriggered: page.save()
         },
         Kirigami.Action {
             icon.name: "list-add"
             text: qsTr("Add field")
+            visible: page.editing
             Kirigami.Action { text: qsTr("Text…"); icon.name: "edit-rename"; onTriggered: nameDialog.add("text", false) }
             Kirigami.Action { text: qsTr("Password…"); icon.name: "password-generate"; onTriggered: nameDialog.add("password", true) }
             Kirigami.Action { text: qsTr("2FA code…"); icon.name: "clock"; onTriggered: otpDialog.open() }
             Kirigami.Action { text: qsTr("Notes"); icon.name: "note"; onTriggered: { page.apply(); page.editor.addField("note", "", false); } }
             Kirigami.Action { text: qsTr("Recovery codes"); icon.name: "view-list-text"; onTriggered: { page.apply(); page.editor.addField("recovery_codes", "", true); } }
+        },
+        Kirigami.Action {
+            icon.name: "dialog-cancel"
+            text: qsTr("Cancel")
+            visible: page.editing
+            onTriggered: page.cancel()
         },
         Kirigami.Action {
             icon.name: "view-history"
@@ -212,6 +246,7 @@ Kirigami.ScrollablePage {
                     icon.name: "edit-undo"
                     text: modelData.modified.toLocaleString(Qt.locale(), Locale.ShortFormat)
                     onClicked: {
+                        page.editing = true;
                         page.editor.restoreHistory(modelData.index);
                         historyDialog.close();
                         applicationWindow().showPassiveNotification(qsTr("Older version loaded. Save to keep it."));
@@ -221,15 +256,78 @@ Kirigami.ScrollablePage {
         }
     }
 
+    // One value that can be read and copied.
+    component ReadOnlyRow: RowLayout {
+        id: row
+        required property string value
+        property bool website: false
+        visible: !page.editing && value !== ""
+        Layout.fillWidth: true
+        Controls.TextField {
+            Layout.fillWidth: true
+            objectName: "readOnlyValue"
+            readOnly: true
+            text: row.value
+        }
+        Controls.ToolButton {
+            visible: row.website
+            icon.name: "internet-services"
+            display: Controls.AbstractButton.IconOnly
+            text: qsTr("Open website")
+            enabled: page.canOpen(row.value)
+            onClicked: page.openWebsite(row.value)
+        }
+        Controls.ToolButton {
+            icon.name: "edit-copy"
+            display: Controls.AbstractButton.IconOnly
+            objectName: "copyValue"
+            text: qsTr("Copy")
+            onClicked: Vault.copyText(row.value)
+        }
+    }
+    function canOpen(url) { return url !== "" && (!url.includes("://") || /^https?:\/\//i.test(url)); }
+    function openWebsite(url) { Qt.openUrlExternally(url.includes("://") ? url : "https://" + url); }
+
     Kirigami.FormLayout {
+        ReadOnlyRow {
+            Kirigami.FormData.label: qsTr("Title:")
+            value: page.editor.title
+        }
+        // Each username and website has its own row, so that each can be copied.
+        Repeater {
+            model: page.editor.usernames
+            ReadOnlyRow {
+                required property string modelData
+                required property int index
+                Kirigami.FormData.label: index === 0 ? qsTr("Username:") : ""
+                value: modelData
+            }
+        }
+        Repeater {
+            model: page.editor.urls
+            ReadOnlyRow {
+                required property string modelData
+                required property int index
+                Kirigami.FormData.label: index === 0 ? qsTr("Website:") : ""
+                value: modelData
+                website: true
+            }
+        }
+        ReadOnlyRow {
+            Kirigami.FormData.label: qsTr("Tags:")
+            value: page.editor.tags.join(", ")
+        }
+
         Controls.TextField {
             id: titleField
+            visible: page.editing
             objectName: "title"
             Kirigami.FormData.label: qsTr("Title:")
             Layout.fillWidth: true
             text: page.editor.title
         }
         RowLayout {
+            visible: page.editing
             Kirigami.FormData.label: qsTr("Username:")
             Controls.TextArea {
                 id: usernamesField
@@ -248,6 +346,7 @@ Kirigami.ScrollablePage {
             }
         }
         RowLayout {
+            visible: page.editing
             Kirigami.FormData.label: qsTr("Website:")
             Controls.TextArea {
                 id: urlsField
@@ -261,12 +360,13 @@ Kirigami.ScrollablePage {
                 display: Controls.AbstractButton.IconOnly
                 text: qsTr("Open website")
                 readonly property string first: page.lines(urlsField.text)[0] ?? ""
-                enabled: first !== "" && (!first.includes("://") || /^https?:\/\//i.test(first))
-                onClicked: Qt.openUrlExternally(first.includes("://") ? first : "https://" + first)
+                enabled: page.canOpen(first)
+                onClicked: page.openWebsite(first)
             }
         }
         Controls.TextField {
             id: tagsField
+            visible: page.editing
             Kirigami.FormData.label: qsTr("Tags:")
             Layout.fillWidth: true
             placeholderText: qsTr("Separated by commas")
@@ -296,7 +396,7 @@ Kirigami.ScrollablePage {
                     Layout.fillWidth: true
                     objectName: "password"
                     visible: field.isPassword
-                    readOnly: !field.revealed
+                    readOnly: !page.editing || !field.revealed
                     font.family: "monospace"
                     // The real password only reaches the UI once it is revealed.
                     text: !field.isPassword ? "" : field.revealed ? field.value() : "••••••••••••"
@@ -306,10 +406,10 @@ Kirigami.ScrollablePage {
                 Controls.TextArea {
                     Layout.fillWidth: true
                     visible: !field.isPassword && !field.isOtp && !field.isPasskey
-                    readOnly: !field.revealed
+                    readOnly: !page.editing || !field.revealed
                     text: field.isPassword || field.isOtp || field.isPasskey ? "" : field.revealed ? field.value() : "••••••••••••"
                     wrapMode: TextEdit.Wrap
-                    onTextChanged: if (field.revealed && activeFocus) page.editor.setValue(field.modelData.fieldId, text)
+                    onTextChanged: if (page.editing && field.revealed && activeFocus) page.editor.setValue(field.modelData.fieldId, text)
                 }
                 Controls.Label {
                     id: codeLabel
@@ -352,7 +452,7 @@ Kirigami.ScrollablePage {
                     }
                 }
                 Controls.ToolButton {
-                    visible: field.isPassword
+                    visible: field.isPassword && page.editing
                     icon.name: "password-generate"
                     display: Controls.AbstractButton.IconOnly
                     objectName: "generate"
@@ -364,6 +464,7 @@ Kirigami.ScrollablePage {
                 }
                 Controls.ToolButton {
                     id: menuButton
+                    visible: page.editing
                     icon.name: "overflow-menu"
                     display: Controls.AbstractButton.IconOnly
                     objectName: "fieldMenuButton"

@@ -180,3 +180,16 @@ bool EntryEditor::save()
     controller_->entriesChanged();
     return true;
 }
+
+bool EntryEditor::reload()
+{
+    const pm_id id = pm_entry_id(entry_.get());
+    pmx::Entry saved;
+    if (!check(pm_entry_load(controller_->vault(), &id, out(saved))))
+        return false;
+    entry_ = std::move(saved);
+    modified_ = false;
+    Q_EMIT modifiedChanged();
+    Q_EMIT changed();
+    return true;
+}

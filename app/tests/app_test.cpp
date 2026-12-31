@@ -992,6 +992,26 @@ private Q_SLOTS:
         QTRY_VERIFY(w->findChild<QQuickItem*>(u"entryList"_s));
         open();
         QTRY_VERIFY(item("reveal"));
+        const auto edit = [&] { QMetaObject::invokeMethod(item("entryPage"), "edit"); };
+        const auto editing = [&] { return item("entryPage")->property("editing").toBool(); };
+        // Entries open read-only, but everything can be copied.
+        QVERIFY(!editing());
+        for (const char* hidden : {"title", "usernames", "generate", "fieldMenuButton"})
+            QVERIFY(!item(hidden));
+        QVERIFY(item("password")->property("readOnly").toBool());
+        QCOMPARE(item("readOnlyValue")->property("text").toString(), u"Typing"_s);
+        QVERIFY(item("readOnlyValue")->property("readOnly").toBool());
+        QMetaObject::invokeMethod(item("copyValue"), "clicked");
+        QCOMPARE(QGuiApplication::clipboard()->text(), u"Typing"_s);
+        item("password")->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_X);
+        QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier); // does nothing here
+        QVERIFY(!item("entryPage")->property("editor").value<EntryEditor*>()->isModified());
+        shoot(w, u"view"_s);
+        QTest::keyClick(w, Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(editing());
+        QTRY_VERIFY(item("title") && item("generate") && item("fieldMenuButton"));
+        shoot(w, u"edit"_s);
         QMetaObject::invokeMethod(item("reveal"), "clicked");
         QTRY_COMPARE(item("password")->property("text").toString(), u"old"_s);
         QMetaObject::invokeMethod(item("generate"), "clicked");
@@ -1034,6 +1054,9 @@ private Q_SLOTS:
             return QStringList{s->title(), s->usernames().join(u','), s->value(s->fields().at(0).toMap().value(u"fieldId"_s).toString())};
         };
         QTRY_COMPARE(saved(), (QStringList{u"Changed"_s, u"after"_s, u"newpass"_s}));
+
+        QTRY_VERIFY(!editing()); // done, once it is saved
+        edit();
 
         // Fields can be added, named, moved and removed.
         auto* name = w->findChild<QObject*>(u"nameDialog"_s);
@@ -1088,13 +1111,26 @@ private Q_SLOTS:
         const auto asking = [&] { return dialog->property("visible").toBool(); };
         open(); // nothing changed: no question
         QVERIFY(!asking());
+        edit();
+        QMetaObject::invokeMethod(item("entryPage"), "cancel"); // nothing changed here either
+        QVERIFY(!asking() && !editing());
+        edit();
+        type("title", u"Cancelled"_s);
+        QMetaObject::invokeMethod(item("entryPage"), "cancel");
+        QTRY_VERIFY(asking());
+        QMetaObject::invokeMethod(dialog, "finish");
+        QTRY_VERIFY(!asking() && !editing());
+        QCOMPARE(item("readOnlyValue")->property("text").toString(), u"Changed"_s);
+        edit();
         type("title", u"Discarded"_s);
         open();
         QTRY_VERIFY(asking());
         QCOMPARE(item("title")->property("text").toString(), u"Discarded"_s); // still there
         QMetaObject::invokeMethod(dialog, "finish");
         QTRY_VERIFY(!asking());
-        QTRY_COMPARE(item("title")->property("text").toString(), u"Changed"_s);
+        QTRY_VERIFY(item("entryPage") && !editing());
+        QTRY_COMPARE(item("readOnlyValue")->property("text").toString(), u"Changed"_s);
+        edit();
         type("title", u"Asked"_s);
         w->close();
         QTRY_VERIFY(asking());
@@ -1105,6 +1141,7 @@ private Q_SLOTS:
         w->show();
 
         // Locking can't ask, so it saves.
+        edit();
         type("title", u"Locked"_s);
         c->lock();
         QCOMPARE(c->status(), VaultController::Locked);

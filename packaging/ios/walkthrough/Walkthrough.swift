@@ -39,6 +39,9 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 15), "There is no keyboard")
         let tip = keyboard.buttons["Continue"] // shown the first time a keyboard is used
         if tip.exists && tip.isHittable { tip.tap() }
+        // The keys can't be tapped until the keyboard has finished sliding in.
+        let end = Date().addingTimeInterval(20)
+        while !keysOnScreen && Date() < end { usleep(500_000) }
         let onScreen = keysOnScreen
         print("Keys on the screen: \(onScreen)")
         for c in text {
