@@ -127,6 +127,13 @@ jobs:
           target: default
           script: packaging/android/test-core.sh build-x86_64 "$ANDROID_NDK_HOME" x86_64-linux-android
   android-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, qt: android_x86_64, vcpkg: x64-android, screenshots: 'ON' } # for the emulator
+          - { arch: arm64, qt: android_arm64_v8a, vcpkg: arm64-android, screenshots: 'OFF' } # for phones
+    name: android-app-${{ matrix.arch }}
     runs-on: ubuntu-latest
     env:
       KF_VERSION: v6.24.0
@@ -152,7 +159,7 @@ jobs:
           version: 6.10.2
           host: all_os
           target: android
-          arch: android_x86_64
+          arch: ${{ matrix.qt }}
           modules: qtnetworkauth qtshadertools
           dir: ${{ github.workspace }}/qt-android
           cache: true
@@ -161,7 +168,7 @@ jobs:
         id: kf
         with:
           path: kf
-          key: kf-android-x86_64-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/android/build-kf.sh') }}
+          key: kf-android-${{ matrix.arch }}-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/android/build-kf.sh') }}
       - name: Build Kirigami
         if: steps.kf.outputs.cache-hit != 'true'
         run: packaging/android/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"
@@ -174,16 +181,16 @@ jobs:
         id: openssl
         with:
           path: openssl
-          key: openssl-android-x86_64-${{ hashFiles('packaging/android/build-openssl.sh') }}
+          key: openssl-android-${{ matrix.arch }}-${{ hashFiles('packaging/android/build-openssl.sh') }}
       - name: Build OpenSSL
         if: steps.openssl.outputs.cache-hit != 'true'
-        run: packaging/android/build-openssl.sh x86_64 "$GITHUB_WORKSPACE/openssl" "$RUNNER_TEMP/openssl"
-      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install nlohmann-json:x64-android
+        run: packaging/android/build-openssl.sh ${{ matrix.arch }} "$GITHUB_WORKSPACE/openssl" "$RUNNER_TEMP/openssl"
+      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install nlohmann-json:${{ matrix.vcpkg }}
       - name: Build the app
         run: |
-          libs="$PWD/openssl;$VCPKG_INSTALLATION_ROOT/installed/x64-android"
+          libs="$PWD/openssl;$VCPKG_INSTALLATION_ROOT/installed/${{ matrix.vcpkg }}"
           "$QT_ANDROID/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DQT_HOST_PATH="$QT_HOST" -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DPM_ALLOW_SCREENSHOTS=ON -DPM_ANDROID_OPENSSL="$PWD/openssl/lib" -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" \
+            -DQT_HOST_PATH="$QT_HOST" -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DPM_ALLOW_SCREENSHOTS=${{ matrix.screenshots }} -DPM_ANDROID_OPENSSL="$PWD/openssl/lib" -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" \
             -DECM_DIR="$PWD/kf/share/ECM/cmake" "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
           cmake --build build --target apk -- -k 0
           find build -name '*.apk'
@@ -191,14 +198,17 @@ jobs:
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testing -alias test -keyalg RSA -keysize 2048 -dname CN=Test
           "$tools/zipalign" -f -p 4 "$(find build -name '*.apk' | head -1)" "$RUNNER_TEMP/aligned.apk"
-          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testing --out passwordmanager-x86_64.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testing --out passwordmanager-${{ matrix.arch }}.apk "$RUNNER_TEMP/aligned.apk"
       - name: Allow the emulator to use KVM
+        if: matrix.arch == 'x86_64'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - run: packaging/android/build-login-app.sh "$PWD/login-test.apk"
+        if: matrix.arch == 'x86_64'
       - name: Start it in the emulator
+        if: matrix.arch == 'x86_64'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -210,8 +220,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: android-emulator
+          name: ${{ matrix.arch == 'x86_64' && 'android-emulator' || 'android-phone' }}
           path: |
             android-screenshots
-            passwordmanager-x86_64.apk
+            passwordmanager-${{ matrix.arch }}.apk
           if-no-files-found: ignore
