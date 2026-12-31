@@ -216,6 +216,42 @@ private Q_SLOTS:
         c->setSystemUnlockEnabled(false);
     }
 
+    void fillingLogins()
+    {
+        auto c = make();
+        QVERIFY(!c->loginsFor(u"https://github.com"_s)); // locked
+        QVERIFY(c->searchLogins(u"github"_s).isEmpty());
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"Fill me"_s);
+        e->setUsernames({u"eve"_s});
+        e->setUrls({u"https://fill.example.com"_s});
+        e->addField(u"password"_s, u"pass"_s, true);
+        QVERIFY(e->save());
+        const QString id = e->entryId();
+
+        const auto found = c->loginsFor(u"https://fill.example.com"_s);
+        QVERIFY(found);
+        QCOMPARE(found->size(), 1);
+        QCOMPARE(found->at(0).toMap().value(u"entry"_s).toString(), id);
+        QCOMPARE(found->at(0).toMap().value(u"username"_s).toString(), u"eve"_s);
+        QVERIFY(!found->at(0).toMap().contains(u"password"_s));
+        QVERIFY(c->loginsFor(u"https://example.org"_s).value_or(QVariantList()).isEmpty());
+        QVERIFY(c->loginsFor(u"https://evilfill.example.com"_s).value_or(QVariantList()).isEmpty());
+        QVERIFY(c->loginsFor({}).value_or(QVariantList()).isEmpty());
+        QCOMPARE(c->searchLogins(u"fill me"_s).value(0).toMap().value(u"entry"_s).toString(), id);
+        QVERIFY(c->searchLogins(u" "_s).isEmpty()); // not everything
+        QCOMPARE(c->loginValues(id), (QVariantMap{{u"username"_s, u"eve"_s}, {u"password"_s, u"pass"_s}}));
+        QVERIFY(c->loginValues(u"nonsense"_s).isEmpty());
+        c->trashEntry(id);
+        QVERIFY(c->loginsFor(u"https://fill.example.com"_s).value_or(QVariantList()).isEmpty());
+        c->emptyTrash();
+        idle(*c);
+        c->lock();
+        QVERIFY(c->loginValues(id).isEmpty());
+    }
+
     void sealing()
     {
         const QByteArray value(32, 'v'), sealed = sealKey(value, "secret", "vault");

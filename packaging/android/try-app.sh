@@ -27,6 +27,12 @@ adb shell input keyevent WAKEUP
 adb shell wm dismiss-keyguard
 sleep 4
 shot locked
+type_in 480 820 only-a-test-password # needs the secret key back from the Keystore
+tap 540 985
+sleep 12
+shot unlocked
+adb shell settings put secure autofill_service $app/.VaultAutofillService
+adb shell dumpsys autofill | grep -i "service.*$app" | head -3
 adb logcat -d > "$2/log.txt"
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
 adb shell pidof $app || { echo "The app isn't running"; exit 1; }

@@ -42,3 +42,5 @@ QString systemAuthName(); // to complete "Unlock with ..."
 void setUpStyle(); // call before loading QML
 // Calls `locked` whenever the user's screen locks.
 void watchScreenLock(QObject* context, std::function<void()> locked);
+class VaultController;
+void setUpAutofill(VaultController* vault); // does nothing where the system has no autofill

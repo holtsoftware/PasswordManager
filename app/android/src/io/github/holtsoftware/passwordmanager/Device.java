@@ -11,6 +11,8 @@ import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.os.Build;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
@@ -32,7 +34,11 @@ public final class Device {
     private static final String UNLOCK = "unlock";
     private static final int NONCE = 12;
 
+    static volatile boolean ready = false; // whether the C++ part is there to be called
+
     private Device() {}
+
+    static void onMain(Runnable work) { new Handler(Looper.getMainLooper()).post(work); }
 
     static native void signed(long request, byte[] signature);
     static native void screenOff();

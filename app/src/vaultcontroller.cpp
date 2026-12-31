@@ -717,6 +717,50 @@ void VaultController::unlockWithSealedKey()
     });
 }
 
+// ---------- Filling in logins ----------
+
+static QVariantList toLogins(const pm_list* list)
+{
+    QVariantList out;
+    pm_summary s;
+    for (size_t i = 0; pm_list_get(list, i, &s) == PM_OK; ++i)
+        out << QVariantMap{{u"entry"_s, toHex(s.id)}, {u"title"_s, toQString(s.title)}, {u"username"_s, toQString(s.username)}};
+    return out;
+}
+
+std::optional<QVariantList> VaultController::loginsFor(const QString& origin) const
+{
+    List list;
+    if (status_ != Unlocked || pm_vault_find_for_url(vault_.get(), Text(origin), out(list)) != PM_OK)
+        return {};
+    return toLogins(list.get());
+}
+
+QVariantList VaultController::searchLogins(const QString& text) const
+{
+    List list;
+    if (status_ != Unlocked || text.trimmed().isEmpty() || pm_vault_search(vault_.get(), Text(text), 20, out(list)) != PM_OK)
+        return {};
+    return toLogins(list.get());
+}
+
+QVariantMap VaultController::loginValues(const QString& id)
+{
+    const std::unique_ptr<EntryEditor> entry(status_ == Unlocked ? openEntry(id) : nullptr);
+    if (!entry)
+        return {};
+    QVariantMap answer{{u"username"_s, entry->usernames().value(0)}};
+    const QVariantList fields = entry->fields();
+    for (const auto& f : fields) {
+        const QString field = f.toMap().value(u"fieldId"_s).toString(), kind = f.toMap().value(u"kind"_s).toString();
+        if (kind == u"password" && !answer.contains(u"password"_s))
+            answer[u"password"_s] = entry->value(field);
+        else if (kind == u"otp" && !answer.contains(u"otp"_s))
+            answer[u"otp"_s] = entry->otpCode(field).value(u"code"_s).toString();
+    }
+    return answer;
+}
+
 // ---------- Secret key and password ----------
 
 void VaultController::showRecoveryKey(const QString& password)

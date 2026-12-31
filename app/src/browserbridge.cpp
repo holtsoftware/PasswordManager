@@ -185,31 +185,20 @@ void BrowserBridge::handle(QLocalSocket* socket, const QJsonObject& m)
 
     pm_vault* vault = vault_->vault();
     if (action == u"logins" || action == u"fill") {
-        List list;
-        const pm_status status = pm_vault_find_for_url(vault, Text(m[u"origin"_s].toString()), out(list));
-        if (status != PM_OK)
+        const auto entries = vault_->loginsFor(m[u"origin"_s].toString());
+        if (!entries)
             return fail(socket, m, u"failed"_s);
-        const QVariantList entries = toEntries(list.get());
         if (action == u"logins")
-            return reply(socket, m, {{u"logins"_s, QJsonArray::fromVariantList(entries)}});
+            return reply(socket, m, {{u"logins"_s, QJsonArray::fromVariantList(*entries)}});
         // Only an entry that belongs to this site, whatever the extension asks for.
         const QString wanted = m[u"entry"_s].toString();
-        for (const auto& e : entries) {
+        for (const auto& e : *entries) {
             if (e.toMap().value(u"entry"_s) != wanted)
                 continue;
-            const std::unique_ptr<EntryEditor> entry(vault_->openEntry(wanted));
-            if (!entry)
+            const QVariantMap values = vault_->loginValues(wanted);
+            if (values.isEmpty())
                 break;
-            QJsonObject answer{{u"username"_s, entry->usernames().value(0)}};
-            const QVariantList fields = entry->fields();
-            for (const auto& f : fields) {
-                const QString id = f.toMap().value(u"fieldId"_s).toString(), kind = f.toMap().value(u"kind"_s).toString();
-                if (kind == u"password" && !answer.contains(u"password"_s))
-                    answer[u"password"_s] = entry->value(id);
-                else if (kind == u"otp" && !answer.contains(u"otp"_s))
-                    answer[u"otp"_s] = entry->otpCode(id).value(u"code"_s).toString();
-            }
-            return reply(socket, m, answer);
+            return reply(socket, m, QJsonObject::fromVariantMap(values));
         }
         return fail(socket, m, u"failed"_s);
     }

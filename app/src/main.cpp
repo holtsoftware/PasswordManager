@@ -22,6 +22,7 @@ int main(int argc, char* argv[])
 
     VaultController controller(createSecretStore(), createSystemAuth());
     VaultController::setInstance(&controller);
+    setUpAutofill(&controller);
     BrowserBridge bridge(&controller);
     BrowserBridge::setInstance(&bridge);
 #ifndef Q_OS_ANDROID

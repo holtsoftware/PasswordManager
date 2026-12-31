@@ -137,6 +137,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - run: packaging/android/test-java.sh
       - name: Install Qt for this machine
         uses: jurplel/install-qt-action@v4
         with:

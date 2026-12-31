@@ -31,6 +31,23 @@
             </intent-filter>
             <meta-data android:name="android.app.lib_name" android:value="-- %%INSERT_APP_LIB_NAME%% --" />
             <meta-data android:name="android.app.arguments" android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
+            <!-- Otherwise Qt stops in the background, and the clipboard and vault wouldn't be cleared in time. -->
+            <meta-data android:name="android.app.background_running" android:value="true" />
         </activity>
+        <service
+            android:name=".VaultAutofillService"
+            android:label="Password Manager"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/autofill" />
+        </service>
+        <activity
+            android:name=".FillActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Light.Dialog" />
     </application>
 </manifest>

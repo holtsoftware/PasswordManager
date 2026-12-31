@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "vaultcontroller.h"
 
 #include <BreezeIcons>
 #include <QCoreApplication>
@@ -13,6 +14,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -133,6 +135,77 @@ void JNICALL onScreenOff(JNIEnv*, jclass)
     }, Qt::QueuedConnection);
 }
 
+}
+
+namespace {
+
+constexpr const char* fillActivity = "io/github/holtsoftware/passwordmanager/FillActivity";
+QPointer<VaultController> fillFrom;
+
+QJniObject toJava(const QStringList& list)
+{
+    QJniEnvironment env;
+    const jclass string = env->FindClass("java/lang/String");
+    const jobjectArray array = env->NewObjectArray(static_cast<jsize>(list.size()), string, nullptr);
+    for (qsizetype i = 0; i < list.size(); ++i)
+        env->SetObjectArrayElement(array, static_cast<jsize>(i), QJniObject::fromString(list[i]).object());
+    env->DeleteLocalRef(string);
+    return QJniObject::fromLocalRef(array);
+}
+
+QString toQt(jstring s) { return QJniObject(static_cast<jobject>(s)).toString(); }
+
+// Called by FillActivity.java, on Android's main thread. The vault belongs to the app's own thread.
+void JNICALL onFind(JNIEnv*, jclass, jint request, jstring origin, jstring text)
+{
+    QMetaObject::invokeMethod(qApp, [request, origin = toQt(origin), text = toQt(text)] {
+        const bool unlocked = fillFrom && fillFrom->status() == VaultController::Unlocked;
+        QStringList ids, titles;
+        if (unlocked) {
+            const QVariantList found = origin.isEmpty() ? fillFrom->searchLogins(text) : fillFrom->loginsFor(origin).value_or(QVariantList());
+            for (const auto& f : found) {
+                const QVariantMap m = f.toMap();
+                const QString title = m[u"title"_s].toString(), user = m[u"username"_s].toString();
+                ids << m[u"entry"_s].toString();
+                titles << (user.isEmpty() ? title : title + u"\n"_s + user);
+            }
+        }
+        const QJniObject a = unlocked ? toJava(ids) : QJniObject(), b = unlocked ? toJava(titles) : QJniObject();
+        QJniObject::callStaticMethod<void>(fillActivity, "logins", "(I[Ljava/lang/String;[Ljava/lang/String;)V", request,
+                                           a.object<jobjectArray>(), b.object<jobjectArray>());
+    }, Qt::QueuedConnection);
+}
+
+void JNICALL onGet(JNIEnv*, jclass, jint request, jstring entry, jstring origin)
+{
+    QMetaObject::invokeMethod(qApp, [request, entry = toQt(entry), origin = toQt(origin)] {
+        if (!fillFrom)
+            return;
+        if (!origin.isEmpty()) { // only what belongs to that website
+            const QVariantList found = fillFrom->loginsFor(origin).value_or(QVariantList());
+            if (std::ranges::none_of(found, [&](const QVariant& f) { return f.toMap().value(u"entry"_s) == entry; }))
+                return;
+        }
+        const QVariantMap values = fillFrom->loginValues(entry);
+        if (values.isEmpty())
+            return;
+        QJniObject::callStaticMethod<void>(fillActivity, "login", "(ILjava/lang/String;Ljava/lang/String;)V", request,
+                                           QJniObject::fromString(values[u"username"_s].toString()).object<jstring>(),
+                                           QJniObject::fromString(values[u"password"_s].toString()).object<jstring>());
+    }, Qt::QueuedConnection);
+}
+
+}
+
+void setUpAutofill(VaultController* vault)
+{
+    fillFrom = vault;
+    QJniEnvironment env;
+    env.registerNativeMethods(fillActivity, {
+        {const_cast<char*>("find"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onFind)},
+        {const_cast<char*>("get"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onGet)},
+    });
+    QJniObject::setStaticField<jboolean>(device, "ready", JNI_TRUE);
 }
 
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<KeystoreStore>(); }

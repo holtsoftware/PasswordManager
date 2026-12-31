@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fill_from">Password Manager</string>
+    <string name="fill_site">Logins for %1$s</string>
+    <string name="fill_none">No logins for %1$s</string>
+    <string name="fill_app">Search for the login to give to %1$s. Only continue if you trust this app.</string>
+    <string name="fill_search">Search</string>
+    <string name="fill_locked">The vault is locked. Unlock it in the app, then come back here.</string>
+    <string name="fill_open">Open Password Manager</string>
+</resources>

@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QTimer>
 #include <QUrl>
+#include <optional>
 
 // Connects the UI to the core library. Slow work runs in the background, everything else on the UI thread.
 class VaultController : public QObject {
@@ -105,6 +106,13 @@ public:
     Q_INVOKABLE void copyText(const QString& text) { clipboard_.copy(text); }
     Q_INVOKABLE void copySecret(const QString& text);
     Q_INVOKABLE void clearError();
+
+    // For filling in logins. {entry, title, username} for each that belongs to this website.
+    std::optional<QVariantList> loginsFor(const QString& origin) const;
+    // The same for a search by the user, who decides if they fit.
+    QVariantList searchLogins(const QString& text) const;
+    // {username, password, otp}, or empty if it can't be read.
+    QVariantMap loginValues(const QString& entry);
 
     void entriesChanged(); // after a local edit: refreshes the lists and syncs soon
     void reportError(pm_status status);
