@@ -112,17 +112,25 @@ final class Walkthrough: XCTestCase {
         app.terminate()
         app.launch()
         tap("Unlock with Face ID", wait: 60)
-        sleep(2)
+        sleep(5)
         XCTAssertFalse(element("Add").exists, "It opened without asking for a face")
         shot("12-asking")
+        showFace(matching: true)
+        shot("13-right-face")
+        XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault")
+
+        app.terminate()
+        app.launch()
+        tap("Unlock with Face ID", wait: 60)
+        sleep(5)
         showFace(matching: false)
-        shot("13-wrong-face")
+        shot("14-wrong-face")
         XCTAssertFalse(element("Add").exists, "A wrong face opened the vault")
         let again = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Try Face ID Again"]
         if again.waitForExistence(timeout: 5) { again.tap() } else { tap("Unlock with Face ID") }
         sleep(2)
         showFace(matching: true)
-        XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault")
-        shot("14-unlocked-with-face")
+        XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault after a wrong one")
+        shot("15-unlocked-with-face")
     }
 }

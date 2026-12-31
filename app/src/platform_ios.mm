@@ -146,7 +146,9 @@ private:
         context.interactionNotAllowed = YES; // only look, without asking the user
         NSMutableDictionary* query = item(u"unlock"_s);
         query[(__bridge id)kSecUseAuthenticationContext] = context;
-        return SecItemCopyMatching((__bridge CFDictionaryRef)query, nullptr) != errSecItemNotFound;
+        const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, nullptr);
+        qInfo("Keychain: looking for the key gave %d", int(status));
+        return status != errSecItemNotFound;
     }
     static bool confirm(LAContext* context, NSString* why) // waits for the user, so never on the main thread
     {
@@ -178,6 +180,7 @@ private:
         CFTypeRef found = nullptr;
         OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
         if (status == errSecItemNotFound) {
+            qInfo("Keychain: there is no key%s", create ? " yet" : ", though it seemed to be there");
             if (!create)
                 return randomBytes(32);
             if (!makeSecret())
