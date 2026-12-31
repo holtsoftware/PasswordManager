@@ -83,6 +83,11 @@ if(IOS)
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
         QT_QML_IMPORT_PATH "${CMAKE_CURRENT_BINARY_DIR};${PM_QML_IMPORT_PATH}")
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator") # apps there aren't signed, but the Keychain wants to know whose items they are
+        set(entitlements ${CMAKE_CURRENT_SOURCE_DIR}/ios/Simulator.entitlements)
+        target_link_options(passwordmanager PRIVATE "LINKER:-sectcreate,__TEXT,__entitlements,${entitlements}")
+        set_property(TARGET passwordmanager APPEND PROPERTY LINK_DEPENDS ${entitlements})
+    endif()
     return() # Qt is linked in here, and its plugins are found by looking through our QML files
 endif()
 # Qt is linked dynamically, so there are no static plugins to find.

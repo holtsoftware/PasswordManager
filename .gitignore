@@ -22,3 +22,4 @@ CMakeUserPresets.json
 /build*/
 samples/csharp/bin/
 samples/csharp/obj/
+*.xcodeproj/

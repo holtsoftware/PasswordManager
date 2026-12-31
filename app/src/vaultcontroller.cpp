@@ -54,6 +54,20 @@ QString makeVaultFolder(const QString& vaultName)
     return {};
 }
 
+// Vaults in our own folder are remembered by the name of their folder, because the full path can change:
+// iOS moves an app's files when it is updated. Older versions saved full paths, which still work.
+QString toSavedFolder(const QString& folder)
+{
+    const QString root = VaultController::vaultsFolder() + u'/';
+    return folder.startsWith(root) ? folder.mid(root.size()) : folder;
+}
+QString fromSavedFolder(const QString& saved)
+{
+    if (saved.isEmpty() || saved == "onedrive:"_L1 || QDir::isAbsolutePath(saved))
+        return saved;
+    return VaultController::vaultsFolder() + u'/' + saved;
+}
+
 OneDrive::Settings oneDriveSettings()
 {
     OneDrive::Settings s;
@@ -225,7 +239,7 @@ QList<VaultController::Known> VaultController::known()
     const int count = s.beginReadArray(u"vaults"_s);
     for (int i = 0; i < count; ++i) {
         s.setArrayIndex(i);
-        const Known k{s.value(u"name"_s).toString(), s.value(u"folder"_s).toString(), s.value(u"data"_s).toString()};
+        const Known k{s.value(u"name"_s).toString(), fromSavedFolder(s.value(u"folder"_s).toString()), s.value(u"data"_s).toString()};
         if (!k.folder.isEmpty() && !k.data.isEmpty())
             list << k;
     }
@@ -239,7 +253,7 @@ void VaultController::saveKnown(const QList<Known>& list, const QString& current
     for (int i = 0; i < list.size(); ++i) {
         s.setArrayIndex(i);
         s.setValue(u"name"_s, list[i].name);
-        s.setValue(u"folder"_s, list[i].folder);
+        s.setValue(u"folder"_s, toSavedFolder(list[i].folder));
         s.setValue(u"data"_s, list[i].data);
     }
     s.endArray();

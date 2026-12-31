@@ -440,6 +440,31 @@ private Q_SLOTS:
         QCOMPARE(c->vaults().at(0).toMap().value(u"name"_s).toString(), u"Home"_s);
     }
 
+    void savedFolders()
+    {
+        const auto savedFolder = [](const QString& replacement = {}) {
+            QSettings s;
+            const int count = s.beginReadArray(u"vaults"_s);
+            s.setArrayIndex(0);
+            const QString folder = s.value(u"folder"_s).toString();
+            s.endArray();
+            if (!replacement.isEmpty())
+                s.setValue(u"vaults/1/folder"_s, replacement);
+            return count > 0 ? folder : QString();
+        };
+        QCOMPARE(savedFolder(home()), u"Home"_s); // not the full path, which changes when iOS updates the app
+        for (int i = 0; i < 2; ++i) { // first with the full path of an older version, then with the name
+            auto c = make();
+            QCOMPARE(c->status(), VaultController::Locked);
+            c->unlock(password);
+            QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+            QCOMPARE(c->entries()->rowCount(), 1);
+            QVERIFY(c->foundVaults().isEmpty()); // it's known, however it was saved
+            idle(*c);
+            savedFolder(u"Home"_s);
+        }
+    }
+
     void severalVaults()
     {
         auto c = make();

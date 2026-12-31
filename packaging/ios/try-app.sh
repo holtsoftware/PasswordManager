@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the app in an iPhone simulator and takes a picture. Usage: try-app.sh <.app folder> <output folder>
+# Starts the app in an iPhone simulator, and creates and reopens a vault in it. Usage: try-app.sh <.app folder> <output folder>
 set -u
 app=io.github.holtsoftware.passwordmanager
 bundle=$1
@@ -30,3 +30,13 @@ sleep 30
 xcrun simctl io "$phone" screenshot "$out/start.png"
 head -40 "$out/err.txt"
 xcrun simctl spawn "$phone" launchctl list | grep $app || fail "The app isn't running anymore"
+xcrun simctl terminate "$phone" $app
+
+cd "$(dirname "$0")/walkthrough" || exit 1
+xcodegen generate --quiet || exit 1
+if ! TEST_RUNNER_OUT="$out" xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough -destination "id=$phone" \
+    -parallel-testing-enabled NO > "$out/walkthrough.txt" 2>&1; then
+    grep -E "error:|failed|FAILED" "$out/walkthrough.txt" | head -20
+    fail "The walkthrough failed"
+fi
+grep -E "Test Case .*(passed|failed)" "$out/walkthrough.txt"

@@ -250,7 +250,7 @@ jobs:
       KF_VERSION: v6.24.0
     steps:
       - uses: actions/checkout@v7
-      - run: brew install ninja
+      - run: brew install ninja xcodegen
       - name: Install Qt for this machine
         uses: jurplel/install-qt-action@v4
         with:

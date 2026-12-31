@@ -165,7 +165,7 @@ Kirigami.ScrollablePage {
             visible: !page.existing && !oneDriveButton.checked
             wrapMode: Text.Wrap
             color: Kirigami.Theme.disabledTextColor
-            text: Qt.platform.os === "android" ? qsTr("The vault is kept on this phone, and everything in it is encrypted.")
+            text: ["android", "ios"].includes(Qt.platform.os) ? qsTr("The vault is kept on this device, and everything in it is encrypted.")
                 : qsTr("The vault gets its own folder in %1. The folder has the vault's name, but everything in it is encrypted.").arg(Vault.vaultsFolder)
         }
         Controls.Label {

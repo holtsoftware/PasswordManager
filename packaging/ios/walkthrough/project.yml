@@ -1,0 +1,17 @@
+# For XcodeGen. The tests run beside the app, which is built separately with CMake.
+name: Walkthrough
+options:
+  deploymentTarget: { iOS: "17.0" }
+targets:
+  Walkthrough:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Walkthrough.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: test.walkthrough
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGNING_ALLOWED: NO
+schemes:
+  Walkthrough:
+    build: { targets: { Walkthrough: [test] } }
+    test: { targets: [Walkthrough] }

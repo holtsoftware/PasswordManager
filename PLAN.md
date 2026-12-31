@@ -322,7 +322,7 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
 | 6. OneDrive | Built. Tested only against a fake server. Needs a Microsoft client ID |
 | 7. Android | Built. Creating, unlocking and locking a vault, fingerprint unlock, and autofill in another app, are tested in an emulator. Real phones and browsers not tried. No opening of existing vaults without OneDrive, system passkeys or signed release yet |
 | 8. Passkeys and extension | Built for Linux, tested in Edge on a local page. Not tried in Firefox or on real sites |
-| 9. iOS | Started: the core library passes its tests in an iPhone simulator. A first version of the app builds, but doesn't start in the simulator yet. No autofill yet |
+| 9. iOS | Started: the core library passes its tests in an iPhone simulator. A first version of the app starts in the simulator; using it is being tested. No autofill yet |
 
 Before a first release, the encryption code needs a review by someone independent.
 
