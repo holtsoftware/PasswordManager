@@ -2,6 +2,7 @@
 # Installs the app on a connected device or emulator, starts it, and saves a screenshot and log.
 # Usage: try-app.sh <APK> <output folder> [<APK of the login page>]
 set -u
+failed=0
 app=io.github.holtsoftware.passwordmanager
 mkdir -p "$2"
 adb install -r "$1" || exit 1
@@ -34,8 +35,18 @@ shot unlocked
 tap 470 2180 # Add
 sleep 3
 shot new-entry
-adb shell input keyevent BACK
+adb shell input text zebra
+tap 560 532
+adb shell input text eve
+tap 424 1004
+adb shell input text zz9 # added to the password that the app suggests
+sleep 1
+shot new-entry-filled
+tap 446 1470 # Save
+sleep 3
+adb shell input keyevent BACK # closes the keyboard
 sleep 2
+shot saved
 adb shell settings put secure autofill_service $app/.VaultAutofillService
 adb shell dumpsys autofill | grep -i "service.*$app" | head -3
 if [ $# -ge 3 ]; then # fill in a login in another app
@@ -52,7 +63,15 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     tap 300 920
     sleep 4
     shot autofill-window
+    type_in 540 1040 zebra
+    shot autofill-found
+    tap 540 1160
+    sleep 3
+    shot autofill-done
+    tap 540 976 # Log in
+    adb logcat -d -s TestLogin:I | tail -1 | grep "user=eve password=.*zz9" || { echo "Autofill didn't fill in the login"; failed=1; }
 fi
 adb logcat -d > "$2/log.txt"
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
 adb shell pidof $app || { echo "The app isn't running"; exit 1; }
+exit $failed

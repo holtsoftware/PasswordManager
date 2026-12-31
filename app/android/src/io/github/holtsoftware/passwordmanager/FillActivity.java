@@ -72,7 +72,7 @@ public final class FillActivity extends Activity {
         layout.addView(search);
         list = new ListView(this);
         list.setOnItemClickListener((parent, view, position, id) -> get(++asked, entries.get(position), origin));
-        layout.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        layout.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 14 * gap));
         open = new Button(this);
         open.setText(R.string.fill_open);
         open.setVisibility(View.GONE);
