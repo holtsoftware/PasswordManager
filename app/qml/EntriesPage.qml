@@ -167,13 +167,15 @@ Kirigami.ScrollablePage {
                 Controls.Label {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
+                    color: item.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
                     text: item.title !== "" ? item.title : qsTr("(no title)")
                 }
                 Controls.Label {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     font: Kirigami.Theme.smallFont
-                    opacity: 0.7
+                    color: item.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                    opacity: item.highlighted ? 0.9 : 0.7
                     visible: text !== ""
                     text: item.username !== "" ? item.username : item.url
                 }

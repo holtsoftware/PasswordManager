@@ -26,6 +26,12 @@ Kirigami.ScrollablePage {
         onAccepted: page.folder = selectedFolder
     }
 
+    // Not `checked: true` on each: until the groups are set up, checking one button unchecks all others.
+    Component.onCompleted: {
+        newButton.checked = true;
+        deviceButton.checked = true;
+    }
+
     ColumnLayout {
         Kirigami.FormLayout {
             id: form
@@ -34,9 +40,10 @@ Kirigami.ScrollablePage {
 
             Controls.RadioButton {
                 Kirigami.FormData.label: qsTr("Vault:")
+                id: newButton
+                objectName: "newVault"
                 text: qsTr("Create a new vault")
                 Controls.ButtonGroup.group: vaultGroup
-                checked: true
             }
             Controls.RadioButton {
                 id: existingButton
@@ -45,9 +52,10 @@ Kirigami.ScrollablePage {
             }
             Controls.RadioButton {
                 Kirigami.FormData.label: qsTr("Location:")
+                id: deviceButton
+                objectName: "thisDevice"
                 visible: Vault.oneDriveSupported
                 text: qsTr("This device")
-                checked: true
                 Controls.ButtonGroup.group: locationGroup
             }
             Controls.RadioButton {

@@ -24,6 +24,7 @@ qt_add_qml_module(pmapp
         qml/SetupPage.qml
         qml/TrashPage.qml
         qml/UnlockPage.qml)
+qt_add_resources(pmapp appicon PREFIX / BASE data FILES data/io.github.holtsoftware.passwordmanager.svg)
 target_include_directories(pmapp PUBLIC src PRIVATE ../browser)
 target_link_libraries(pmapp
     PUBLIC pmcore Qt6::Concurrent Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
@@ -41,6 +42,9 @@ set(PM_ONEDRIVE_CLIENT_ID "" CACHE STRING "Microsoft application (client) ID for
 target_compile_definitions(pmapp PRIVATE PM_ONEDRIVE_CLIENT_ID="${PM_ONEDRIVE_CLIENT_ID}")
 
 qt_add_executable(passwordmanager src/main.cpp)
+if(WIN32)
+    target_sources(passwordmanager PRIVATE data/passwordmanager.rc) # the program file's icon
+endif()
 set_target_properties(passwordmanager PROPERTIES WIN32_EXECUTABLE TRUE) # no console window
 target_link_libraries(passwordmanager PRIVATE pmapp pmappplugin)
 # Qt is linked dynamically, so there are no static plugins to find.
@@ -49,6 +53,7 @@ set_target_properties(passwordmanager PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TR
 install(TARGETS passwordmanager pmcore ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 if(NOT WIN32)
     install(FILES data/io.github.holtsoftware.passwordmanager.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+    install(FILES data/io.github.holtsoftware.passwordmanager.svg DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
     install(FILES data/io.github.holtsoftware.passwordmanager.policy DESTINATION ${KDE_INSTALL_DATADIR}/polkit-1/actions)
 endif()
 

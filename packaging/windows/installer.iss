@@ -18,6 +18,7 @@ OutputBaseFilename=PasswordManager-{#Version}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\..\app\data\passwordmanager.ico
 UninstallDisplayIcon={app}\passwordmanager.exe
 
 [InstallDelete]

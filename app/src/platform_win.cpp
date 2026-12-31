@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQuickStyle>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -165,7 +166,8 @@ std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<HelloAu
 QString systemAuthName() { return QCoreApplication::translate("Platform", "Windows Hello"); }
 void setUpStyle()
 {
-    BreezeIcons::initIcons(); // Windows has no icon theme of its own
+    BreezeIcons::initIcons();
+    QIcon::setThemeName(u"breeze"_s); // or Qt uses Windows' own icons first, which has only some of ours
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(u"Fusion"_s);
 }

@@ -16,7 +16,7 @@ int main(int argc, char* argv[])
     QCoreApplication::setApplicationVersion(u"%1.%2.%3"_s.arg(v >> 16).arg((v >> 8) & 0xff).arg(v & 0xff));
     QGuiApplication::setApplicationDisplayName(u"Password Manager"_s);
     QGuiApplication::setDesktopFileName(u"io.github.holtsoftware.passwordmanager"_s);
-    QGuiApplication::setWindowIcon(QIcon::fromTheme(u"lock"_s));
+    QGuiApplication::setWindowIcon(QIcon(u":/io.github.holtsoftware.passwordmanager.svg"_s));
 
     setUpStyle();
 

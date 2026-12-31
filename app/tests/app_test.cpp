@@ -794,6 +794,11 @@ private Q_SLOTS:
             engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
             QCOMPARE(engine.rootObjects().size(), 1);
             shoot(qobject_cast<QQuickWindow*>(engine.rootObjects().first()), u"setup"_s);
+            for (const auto& name : {u"newVault"_s, u"thisDevice"_s}) {
+                const auto* button = engine.rootObjects().first()->findChild<QObject*>(name);
+                QVERIFY(button);
+                QVERIFY(button->property("checked").toBool());
+            }
         }
         qInstallMessageHandler(previous);
         QVERIFY2(messages.isEmpty(), qPrintable(messages.join(u'\n')));
