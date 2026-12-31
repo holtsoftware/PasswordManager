@@ -2,13 +2,31 @@
 # Starts the app in an iPhone simulator and takes a picture. Usage: try-app.sh <.app folder> <output folder>
 set -u
 app=io.github.holtsoftware.passwordmanager
+bundle=$1
 mkdir -p "$2"
+out=$(cd "$2" && pwd)
+[ -d "$bundle" ] || { echo "There is no app at '$bundle'"; exit 1; }
+xcrun lipo -info "$bundle/passwordmanager"
 phone=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
+xcrun simctl list devices available | grep -B3 -m1 "$phone"
+fail() {
+    echo "$1"
+    xcrun simctl spawn "$phone" log show --last 5m --style compact \
+        --predicate 'eventMessage CONTAINS "passwordmanager" OR process == "passwordmanager"' > "$out/log.txt" 2>&1
+    tail -40 "$out/log.txt" | cut -c1-400
+    cp "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$out" 2>/dev/null
+    exit 1
+}
 xcrun simctl boot "$phone"
-xcrun simctl bootstatus "$phone"
-xcrun simctl install "$phone" "$1" || exit 1
-xcrun simctl launch --stdout="$2/out.txt" --stderr="$2/err.txt" "$phone" $app || exit 1
-sleep 25
-xcrun simctl io "$phone" screenshot "$2/start.png"
-cat "$2/err.txt" | head -40
-xcrun simctl spawn "$phone" launchctl list | grep $app || { echo "The app isn't running"; exit 1; }
+xcrun simctl bootstatus "$phone" | tail -2
+xcrun simctl install "$phone" "$bundle" || fail "The app can't be installed"
+started=
+for try in 1 2 3; do # a simulator that has just started may still be busy
+    xcrun simctl launch --stdout="$out/out.txt" --stderr="$out/err.txt" "$phone" $app && { started=1; break; }
+    sleep 20
+done
+[ -n "$started" ] || fail "The app didn't start"
+sleep 30
+xcrun simctl io "$phone" screenshot "$out/start.png"
+head -40 "$out/err.txt"
+xcrun simctl spawn "$phone" launchctl list | grep $app || fail "The app isn't running anymore"

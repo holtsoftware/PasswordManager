@@ -58,6 +58,10 @@ sleep 3
 finger 2 # someone else's
 sleep 2
 shot wrong-finger
+# Android's prompt can't be photographed, but its log says what it decided, and the app must not have opened the vault.
+adb logcat -d | grep -q "onAuthenticated(false)" || fail "The wrong finger wasn't tried"
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null
+adb exec-out cat /sdcard/ui.xml | grep -q zebra && fail "The wrong finger opened the vault"
 finger 1
 sleep 5
 shot unlocked

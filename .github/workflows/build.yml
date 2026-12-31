@@ -245,7 +245,7 @@ jobs:
       - run: cmake --build build -- -k 0
       - run: packaging/ios/test-core.sh build
   ios-app:
-    runs-on: macos-latest
+    runs-on: macos-15-intel # Qt's libraries for the simulator are for Intel only
     env:
       KF_VERSION: v6.24.0
     steps:
@@ -272,7 +272,7 @@ jobs:
         id: kf
         with:
           path: kf
-          key: kf-ios-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/ios/build-kf.sh') }}
+          key: kf-ios-${{ runner.arch }}-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/ios/build-kf.sh') }}
       - name: Build Kirigami
         if: steps.kf.outputs.cache-hit != 'true'
         run: packaging/ios/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"

@@ -672,7 +672,7 @@ void VaultController::makeSealedKey()
         Secret key;
         if (data == self->data_ && self->status_ == Unlocked && self->usesSealedKey()) {
             if (signature.isEmpty()) {
-                self->setError(tr("%1 wasn't set up. You'll be asked again after unlocking with your master password.").arg(systemUnlockName()));
+                self->setError(tr("Unlocking with %1 wasn't set up. You'll be asked again after unlocking with your master password.").arg(systemUnlockName()));
             } else if (pm_vault_export_key(self->vault_.get(), out(key)) == PM_OK) {
                 QByteArray plain = toBytes(key.get());
                 if (!self->lastPassword_.isValid())
@@ -714,7 +714,7 @@ void VaultController::unlockWithSealedKey()
         }
         if (status == PM_ERR_WRONG_CREDENTIALS || status == PM_ERR_KEY_CHANGED) { // set up again, or the vault has a new key
             self->dropKeptKey();
-            return self->setError(tr("%1 can't open this vault anymore. Use your master password.").arg(systemUnlockName()));
+            return self->setError(tr("This vault can't be unlocked with %1 anymore. Use your master password.").arg(systemUnlockName()));
         }
         if (status != PM_OK)
             return self->reportError(status);
