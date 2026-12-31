@@ -24,6 +24,8 @@ class VaultController : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QStringList warnings READ warnings NOTIFY warningsChanged)
     Q_PROPERTY(QString name READ name NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList vaults READ vaults NOTIFY vaultsChanged) // {vaultId, name, current}, all on this device
+    Q_PROPERTY(QString vaultsFolder READ vaultsFolder CONSTANT)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged) // empty unless being shown
     Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
     Q_PROPERTY(EntryModel* entries READ entries CONSTANT)
@@ -62,9 +64,19 @@ public:
     void setSystemUnlockEnabled(bool enabled);
     bool systemUnlockReady() const;
 
-    // The folder is a local one, or "onedrive:" after signing in.
+    // Where new vaults go, each in its own folder.
+    static QString vaultsFolder();
+    QVariantList vaults() const;
+    // Vaults in that folder that aren't set up on this device yet: {name, folder}
+    Q_INVOKABLE QVariantList foundVaults() const;
+    // One vault is open at a time. Both of these lock the current one.
+    Q_INVOKABLE void selectVault(const QString& vaultId);
+    Q_INVOKABLE void addAnother(); // shows the setup page
+    Q_INVOKABLE void cancelAdding();
+
     Q_INVOKABLE void signInToOneDrive();
-    Q_INVOKABLE void createVault(const QUrl& folder, const QString& name, const QString& password);
+    Q_INVOKABLE void createVault(const QString& name, const QString& password, bool onOneDrive = false);
+    // The folder is a local one, or "onedrive:" after signing in.
     Q_INVOKABLE void addExistingVault(const QUrl& folder, const QString& password, const QString& secretKey);
     Q_INVOKABLE void unlock(const QString& password);
     Q_INVOKABLE void unlockWithSystem();
@@ -99,6 +111,7 @@ public:
 
 Q_SIGNALS:
     void statusChanged();
+    void vaultsChanged();
     void busyChanged();
     void syncingChanged();
     void errorChanged();
@@ -107,6 +120,7 @@ Q_SIGNALS:
     void searchTextChanged();
     void systemUnlockChanged();
     void aboutToLock(); // the last chance to save
+    void closing(); // another vault will be opened
     void oneDriveChanged();
     void copied();
     void passwordChanged();
@@ -122,13 +136,19 @@ private:
         std::shared_ptr<pm_vault> vault;
         std::shared_ptr<pm_secret> key;
     };
+    struct Known { // a vault that is set up on this device
+        QString name, folder, data; // data: the name of its local copy's folder, which also identifies it
+    };
+    static QList<Known> known();
+    void saveKnown(const QList<Known>& list, const QString& current);
+    bool closeVault();
     void setError(const QString& text);
     void setStatus(Status status);
     void setBusy(bool busy);
     bool usesOneDrive() const { return folder_ == QLatin1String("onedrive:"); }
     std::function<pm_status(pm_storage**)> storageFor(const QString& folder) const;
     void openLocalVault();
-    void setUp(const QUrl& folder, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew);
+    void setUp(const QString& folder, const QString& name, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew);
     void unlocked();
     void refresh();
     void dropKeptKey();
@@ -147,7 +167,7 @@ private:
     QTimer syncSoon_, syncRegularly_, idle_;
     Status status_ = Setup;
     bool busy_ = false, syncing_ = false, syncAgain_ = false, lockWhenDone_ = false;
-    QString error_, name_, recoveryKey_, searchText_, folder_;
+    QString error_, name_, recoveryKey_, searchText_, folder_, data_;
     QStringList warnings_;
     std::shared_ptr<pm_import> import_;
     QString importFile_;

@@ -7,7 +7,11 @@
 using namespace Qt::StringLiterals;
 using namespace pmx;
 
-EntryEditor::EntryEditor(VaultController* controller, pmx::Entry entry) : controller_(controller), entry_(std::move(entry)) {}
+EntryEditor::EntryEditor(VaultController* controller, pmx::Entry entry) : controller_(controller), entry_(std::move(entry))
+{
+    // An entry keeps its vault's files in use, and QML can take a while to delete this object.
+    connect(controller, &VaultController::closing, this, [this] { entry_.reset(); });
+}
 
 bool EntryEditor::check(pm_status status)
 {

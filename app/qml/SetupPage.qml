@@ -7,13 +7,16 @@ import io.github.holtsoftware.passwordmanager
 
 Kirigami.ScrollablePage {
     id: page
-    title: qsTr("Set up your vault")
+    title: Vault.vaults.length > 0 ? qsTr("Add a vault") : qsTr("Set up your vault")
+    objectName: "setupPage"
 
-    property url folder
+    property url folder // of an existing vault that is kept somewhere else
+    property var found: Vault.foundVaults()
+    property int choice: found.length > 0 ? 0 : -1 // which of them, or -1 for another folder
     property alias existing: existingButton.checked
 
-    readonly property url location: oneDriveButton.checked ? "onedrive:" : folder
-    readonly property bool located: oneDriveButton.checked ? Vault.oneDriveReady : folder.toString() !== ""
+    readonly property url location: oneDriveButton.checked ? "onedrive:" : choice >= 0 ? found[choice].folder : folder
+    readonly property bool located: oneDriveButton.checked ? Vault.oneDriveReady : !existing || location.toString() !== ""
 
     Controls.ButtonGroup { id: vaultGroup }
     Controls.ButtonGroup { id: locationGroup }
@@ -43,7 +46,7 @@ Kirigami.ScrollablePage {
             Controls.RadioButton {
                 Kirigami.FormData.label: qsTr("Location:")
                 visible: Vault.oneDriveSupported
-                text: qsTr("A folder on this computer")
+                text: qsTr("This device")
                 checked: true
                 Controls.ButtonGroup.group: locationGroup
             }
@@ -60,8 +63,25 @@ Kirigami.ScrollablePage {
                 text: Vault.oneDriveReady ? qsTr("Signed in") : qsTr("Sign in to OneDrive…")
                 onClicked: Vault.signInToOneDrive()
             }
+            Repeater {
+                model: page.existing && !oneDriveButton.checked ? page.found : []
+                Controls.RadioButton {
+                    required property var modelData
+                    required property int index
+                    Kirigami.FormData.label: index === 0 ? qsTr("Found here:") : ""
+                    text: modelData.name
+                    checked: page.choice === index
+                    onClicked: page.choice = index
+                }
+            }
+            Controls.RadioButton {
+                visible: page.existing && !oneDriveButton.checked && page.found.length > 0
+                text: qsTr("Another folder")
+                checked: page.choice < 0
+                onClicked: page.choice = -1
+            }
             RowLayout {
-                visible: !oneDriveButton.checked
+                visible: page.existing && !oneDriveButton.checked && page.choice < 0
                 Kirigami.FormData.label: qsTr("Folder:")
                 Controls.TextField {
                     Layout.fillWidth: true
@@ -123,8 +143,21 @@ Kirigami.ScrollablePage {
                     && (page.existing ? keyField.text !== "" : repeatField.text === passwordField.text)
                 onClicked: page.existing
                     ? Vault.addExistingVault(page.location, passwordField.text, keyField.text)
-                    : Vault.createVault(page.location, nameField.text, passwordField.text)
+                    : Vault.createVault(nameField.text, passwordField.text, oneDriveButton.checked)
             }
+            Controls.Button {
+                visible: Vault.vaults.length > 0
+                icon.name: "dialog-cancel"
+                text: qsTr("Cancel")
+                onClicked: Vault.cancelAdding()
+            }
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            visible: !page.existing && !oneDriveButton.checked
+            wrapMode: Text.Wrap
+            color: Kirigami.Theme.disabledTextColor
+            text: qsTr("The vault gets its own folder in %1. The folder has the vault's name, but everything in it is encrypted.").arg(Vault.vaultsFolder)
         }
         Controls.Label {
             Layout.fillWidth: true

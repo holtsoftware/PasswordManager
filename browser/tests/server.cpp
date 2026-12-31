@@ -4,7 +4,6 @@
 #include "vaultcontroller.h"
 
 #include <QGuiApplication>
-#include <QTemporaryDir>
 #include <QTimer>
 #include <cstdio>
 
@@ -30,7 +29,6 @@ struct NoAuth : SystemAuth {
 int main(int argc, char* argv[])
 {
     QGuiApplication app(argc, argv);
-    QTemporaryDir folder;
     VaultController vault(std::make_unique<MemoryStore>(), std::make_unique<NoAuth>());
     BrowserBridge bridge(&vault);
     const QString password = u"correct horse battery"_s, site = app.arguments().value(1);
@@ -58,6 +56,6 @@ int main(int argc, char* argv[])
         std::printf("ready %s\n", qPrintable(e->entryId()));
         std::fflush(stdout);
     });
-    vault.createVault(QUrl::fromLocalFile(folder.path()), u"Test"_s, password);
+    vault.createVault(u"Test"_s, password);
     return QGuiApplication::exec();
 }

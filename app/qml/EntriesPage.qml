@@ -48,6 +48,12 @@ Kirigami.ScrollablePage {
             onTriggered: Vault.signInToOneDrive()
         },
         Kirigami.Action {
+            icon.name: "folder-locked"
+            text: qsTr("Vaults…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: applicationWindow().showVaults()
+        },
+        Kirigami.Action {
             icon.name: "user-trash"
             text: qsTr("Trash")
             displayHint: Kirigami.DisplayHint.AlwaysHide

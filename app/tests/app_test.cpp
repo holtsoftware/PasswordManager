@@ -48,7 +48,7 @@ const QString password = u"correct horse battery"_s;
 
 class AppTest : public QObject {
     Q_OBJECT
-    QTemporaryDir folder_;
+    static QString home() { return VaultController::vaultsFolder() + u"/Home"_s; }
     QString key_;
 
     static void idle(VaultController& c) { QTRY_VERIFY_WITH_TIMEOUT(!c.isBusy() && !c.isSyncing(), 20000); }
@@ -80,9 +80,14 @@ private Q_SLOTS:
     {
         auto c = make();
         QCOMPARE(c->status(), VaultController::Setup);
-        c->createVault(QUrl::fromLocalFile(folder_.path()), u"V"_s, u"short"_s);
+        c->createVault(u"V"_s, u"short"_s);
         QVERIFY(!c->error().isEmpty());
-        c->addExistingVault(QUrl::fromLocalFile(folder_.path()), password, u"PM1-nope"_s);
+        c->createVault(u"  "_s, password);
+        QVERIFY(c->error().contains(u"name"));
+        QVERIFY(!QDir(VaultController::vaultsFolder()).exists()); // nothing left behind
+        c->addExistingVault(QUrl::fromLocalFile(u"/nowhere"_s), password, u"x"_s);
+        QVERIFY(c->error().contains(u"folder"));
+        c->addExistingVault(QUrl::fromLocalFile(QDir::tempPath()), password, u"PM1-nope"_s);
         QVERIFY(c->error().contains(u"typing mistake"));
         QCOMPARE(c->status(), VaultController::Setup);
     }
@@ -90,11 +95,13 @@ private Q_SLOTS:
     void createEditAndLock()
     {
         auto c = make();
-        c->createVault(QUrl::fromLocalFile(folder_.path()), u"Home"_s, password);
+        c->createVault(u"Home"_s, password);
         QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QVERIFY(QFile::exists(home() + u"/vault.meta"_s));
+        QCOMPARE(QFile::permissions(VaultController::vaultsFolder()) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
         key_ = c->recoveryKey();
         QCOMPARE(key_.size(), 67);
-        QVERIFY(!c->saveRecoverySheet(QUrl::fromLocalFile(folder_.filePath(u"sheet.txt"_s)))); // not next to the vault
+        QVERIFY(!c->saveRecoverySheet(QUrl::fromLocalFile(home() + u"/sheet.txt"_s))); // not next to the vault
         QTemporaryDir other;
         QVERIFY(c->saveRecoverySheet(QUrl::fromLocalFile(other.filePath(u"sheet.txt"_s))));
         c->closeRecoveryKey();
@@ -145,6 +152,7 @@ private Q_SLOTS:
     {
         auto c = make();
         QCOMPARE(c->status(), VaultController::Locked);
+        QCOMPARE(c->name(), u"Home"_s); // shown before unlocking
         c->unlock(u"wrong password"_s);
         QTRY_VERIFY_WITH_TIMEOUT(!c->error().isEmpty(), 20000);
         QCOMPARE(c->status(), VaultController::Locked);
@@ -212,13 +220,77 @@ private Q_SLOTS:
         wallet.clear();
         auto c = make();
         QCOMPARE(c->status(), VaultController::Setup);
-        c->addExistingVault(QUrl::fromLocalFile(folder_.path()), u"wrong password"_s, key_);
+        QCOMPARE(c->foundVaults().size(), 1); // it is in the usual place
+        const QUrl found = c->foundVaults().at(0).toMap().value(u"folder"_s).toUrl();
+        QCOMPARE(found.toLocalFile(), home());
+        c->addExistingVault(found, u"wrong password"_s, key_);
         QTRY_VERIFY_WITH_TIMEOUT(!c->isBusy() && !c->error().isEmpty(), 20000);
         QCOMPARE(c->status(), VaultController::Setup);
-        c->addExistingVault(QUrl::fromLocalFile(folder_.path()), password, key_.toLower());
+        c->addExistingVault(found, password, key_.toLower());
         QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
         QTRY_COMPARE_WITH_TIMEOUT(c->entries()->rowCount(), 1, 20000);
         QVERIFY(c->recoveryKey().isEmpty());
+        QVERIFY(QFile::exists(home() + u"/vault.meta"_s)); // the failed attempt removed nothing
+        QVERIFY(c->foundVaults().isEmpty());
+        QCOMPARE(c->vaults().at(0).toMap().value(u"name"_s).toString(), u"Home"_s);
+    }
+
+    void severalVaults()
+    {
+        auto c = make();
+        const auto id = [&](int i) { return c->vaults().at(i).toMap().value(u"vaultId"_s).toString(); };
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        std::unique_ptr<EntryEditor> old(c->openEntry(c->entries()->index(0).data(EntryModel::IdRole).toString()));
+        QVERIFY(old);
+        c->sync(); // still running when the vault is closed
+        c->addAnother();
+        QCOMPARE(c->status(), VaultController::Setup);
+        QVERIFY(c->name().isEmpty() && c->entries()->rowCount() == 0);
+        QVERIFY(!old->save()); // from a closed vault
+        c->cancelAdding();
+        QCOMPARE(c->status(), VaultController::Locked);
+        QCOMPARE(c->name(), u"Home"_s);
+        idle(*c);
+        QTRY_VERIFY(c->error().isEmpty()); // not "in use" by ourselves
+
+        c->addAnother();
+        c->addExistingVault(QUrl::fromLocalFile(home()), password, key_);
+        QVERIFY(c->error().contains(u"already"));
+        c->createVault(u"Home"_s, password); // the same name gets its own folder
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->closeRecoveryKey();
+        QVERIFY(QFile::exists(home() + u" 2/vault.meta"_s));
+        QCOMPARE(c->entries()->rowCount(), 0);
+        c->addAnother();
+        c->createVault(u"../a/b: *\u00e9?"_s, password); // can't escape the folder
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->closeRecoveryKey();
+        QCOMPARE(c->name(), u"../a/b: *\u00e9?"_s);
+        QVERIFY(QFile::exists(VaultController::vaultsFolder() + u"/___a_b_ _\u00e9_/vault.meta"_s));
+        c->addAnother();
+        c->createVault(u"con"_s, password); // a name that Windows doesn't allow
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->closeRecoveryKey();
+        QVERIFY(QDir(VaultController::vaultsFolder() + u"/Vault con"_s).exists());
+        QCOMPARE(c->vaults().size(), 4);
+
+        c->setSystemUnlockEnabled(true);
+        c->selectVault(u"nonsense"_s);
+        QCOMPARE(c->status(), VaultController::Unlocked);
+        c->selectVault(id(1));
+        QCOMPARE(c->status(), VaultController::Locked);
+        QVERIFY(!c->systemUnlockReady()); // a fingerprint never opens a different vault
+        c->setSystemUnlockEnabled(false);
+        idle(*c);
+        c.reset();
+        c = make(); // the choice is remembered
+        QVERIFY(c->vaults().at(1).toMap().value(u"current"_s).toBool());
+        c->selectVault(id(0));
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        QCOMPARE(c->entries()->rowCount(), 1);
+        idle(*c);
     }
 
     void importEnpass()
@@ -638,6 +710,9 @@ private Q_SLOTS:
                 QVERIFY(e->save());
             }
             shoot(w, u"entries"_s);
+            QVERIFY(QMetaObject::invokeMethod(w, "showVaults"));
+            shoot(w, u"vaults"_s);
+            QVERIFY(QMetaObject::invokeMethod(w->findChild<QObject*>(u"vaultsDialog"_s), "close"));
             auto* list = w->findChild<QQuickItem*>(u"entryList"_s);
             QVERIFY(list);
             QVERIFY(QMetaObject::invokeMethod(list, "openRow", Q_ARG(QVariant, 3)));

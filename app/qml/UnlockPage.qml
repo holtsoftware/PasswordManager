@@ -6,7 +6,13 @@ import io.github.holtsoftware.passwordmanager
 
 Kirigami.Page {
     id: page
-    title: qsTr("Locked")
+    title: Vault.name
+
+    actions: Kirigami.Action {
+        icon.name: "folder-locked"
+        text: qsTr("Vaults…")
+        onTriggered: applicationWindow().showVaults()
+    }
 
     function submit() {
         if (passwordField.text !== "")
@@ -23,6 +29,12 @@ Kirigami.Page {
             implicitWidth: Kirigami.Units.iconSizes.huge
             implicitHeight: implicitWidth
             source: "lock"
+        }
+        Kirigami.Heading {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: Vault.name
         }
         Kirigami.PasswordField {
             id: passwordField

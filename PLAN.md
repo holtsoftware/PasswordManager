@@ -169,6 +169,11 @@ history   older versions of the entry                          layer 2, AES-256-
 
 - The core has its own small, strict CBOR reader and writer, so decrypted passwords stay in memory that is
   wiped.
+- Each vault gets its own folder in one place per user and system: `Vaults` in the app's data folder (on
+  Linux, `~/.local/share/holtsoftware/passwordmanager/Vaults/`). Creating a vault never asks for a folder.
+  - The folder is named after the vault, so the vault's name is readable there. Its contents aren't.
+  - An existing vault can still be used from another folder, such as one that Nextcloud syncs.
+  - The app can have several vaults, with one open at a time.
 - Entry and device IDs are random, so file names reveal nothing about their contents.
 - Storage can still see roughly how many entries there are and when each one changes. Pad entries to
   fixed size steps, so file sizes reveal less.

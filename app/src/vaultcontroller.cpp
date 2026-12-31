@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
@@ -21,7 +22,34 @@ constexpr int maxFailures = 5;
 constexpr int maxDaysWithoutPassword = 14;
 constexpr int minPasswordLength = 12;
 
-QString dataRoot() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/vaults/"_s; }
+// This device's encrypted copies. Not the vaults themselves.
+QString dataRoot() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/local/"_s; }
+
+// Makes a new folder named after the vault, with only what every system allows in file names.
+QString makeVaultFolder(const QString& vaultName)
+{
+    QString name;
+    for (const QChar c : vaultName.simplified().left(60))
+        name += c.isLetterOrNumber() || c.isMark() || c.isSurrogate() || u" -_()"_s.contains(c) ? c : u'_';
+    name = name.trimmed();
+    static const QRegularExpression reserved(u"^(con|prn|aux|nul|com[0-9]|lpt[0-9])$"_s, QRegularExpression::CaseInsensitiveOption);
+    if (name.isEmpty() || reserved.match(name).hasMatch())
+        name = u"Vault "_s + name;
+    name = name.trimmed();
+    const QString root = VaultController::vaultsFolder();
+    if (!QDir().mkpath(root))
+        return {};
+    QFile::setPermissions(root, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    for (int i = 1; i < 1000; ++i) {
+        const QString path = root + u'/' + (i == 1 ? name : name + u" %1"_s.arg(i));
+        if (QDir().mkdir(path)) // fails if it exists, so another vault's folder is never used
+            return path;
+        if (!QFileInfo::exists(path))
+            break;
+    }
+    return {};
+}
+
 OneDrive::Settings oneDriveSettings()
 {
     OneDrive::Settings s;
@@ -176,15 +204,119 @@ std::function<pm_status(pm_storage**)> VaultController::storageFor(const QString
     return [folder](pm_storage** out) { return pm_storage_open_folder(Text(folder), out); };
 }
 
+QString VaultController::vaultsFolder() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/Vaults"_s; }
+
+QList<VaultController::Known> VaultController::known()
+{
+    QList<Known> list;
+    QSettings s;
+    const int count = s.beginReadArray(u"vaults"_s);
+    for (int i = 0; i < count; ++i) {
+        s.setArrayIndex(i);
+        const Known k{s.value(u"name"_s).toString(), s.value(u"folder"_s).toString(), s.value(u"data"_s).toString()};
+        if (!k.folder.isEmpty() && !k.data.isEmpty())
+            list << k;
+    }
+    return list;
+}
+
+void VaultController::saveKnown(const QList<Known>& list, const QString& current)
+{
+    QSettings s;
+    s.beginWriteArray(u"vaults"_s, static_cast<int>(list.size()));
+    for (int i = 0; i < list.size(); ++i) {
+        s.setArrayIndex(i);
+        s.setValue(u"name"_s, list[i].name);
+        s.setValue(u"folder"_s, list[i].folder);
+        s.setValue(u"data"_s, list[i].data);
+    }
+    s.endArray();
+    s.setValue(u"currentVault"_s, current);
+    s.sync();
+    Q_EMIT vaultsChanged();
+}
+
+QVariantList VaultController::vaults() const
+{
+    QVariantList out;
+    const auto list = known();
+    for (const auto& k : list)
+        out << QVariantMap{{u"vaultId"_s, k.data}, {u"name"_s, k.name}, {u"current"_s, k.data == data_}};
+    return out;
+}
+
+QVariantList VaultController::foundVaults() const
+{
+    QVariantList out;
+    const auto list = known();
+    const auto dirs = QDir(vaultsFolder()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
+    for (const auto& dir : dirs)
+        if (QFileInfo::exists(dir.filePath() + u"/vault.meta"_s) && std::ranges::find(list, dir.filePath(), &Known::folder) == list.end())
+            out << QVariantMap{{u"name"_s, dir.fileName()}, {u"folder"_s, QUrl::fromLocalFile(dir.filePath())}};
+    return out;
+}
+
+// False if something is still running that needs it.
+bool VaultController::closeVault()
+{
+    if (busy_)
+        return false;
+    lock();
+    dropKeptKey();
+    Q_EMIT closing();
+    vault_.reset();
+    clearError();
+    warnings_.clear();
+    Q_EMIT warningsChanged();
+    failures_ = 0;
+    lastPassword_ = {};
+    folder_.clear();
+    data_.clear();
+    name_.clear();
+    return true;
+}
+
+void VaultController::selectVault(const QString& id)
+{
+    const auto list = known();
+    if ((id == data_ && status_ != Setup) || std::ranges::find(list, id, &Known::data) == list.end() || !closeVault())
+        return;
+    QSettings().setValue(u"currentVault"_s, id);
+    openLocalVault();
+    Q_EMIT vaultsChanged();
+}
+
+void VaultController::addAnother()
+{
+    if (status_ == Setup || !closeVault())
+        return;
+    setStatus(Setup);
+    Q_EMIT vaultsChanged();
+}
+
+void VaultController::cancelAdding()
+{
+    if (busy_ || status_ != Setup)
+        return;
+    clearError();
+    openLocalVault();
+    Q_EMIT vaultsChanged();
+}
+
 void VaultController::openLocalVault()
 {
-    const QSettings settings;
-    folder_ = settings.value(u"vault/folder"_s).toString();
-    const QString data = settings.value(u"vault/data"_s).toString();
-    if (folder_.isEmpty() || data.isEmpty())
+    const auto list = known();
+    if (list.isEmpty())
         return;
+    const QString current = QSettings().value(u"currentVault"_s).toString();
+    auto it = std::ranges::find(list, current, &Known::data);
+    if (it == list.end())
+        it = list.begin();
+    folder_ = it->folder;
+    data_ = it->data;
+    name_ = it->name;
     Storage storage;
-    const Text dataDir(dataRoot() + data), cache(cacheDir());
+    const Text dataDir(dataRoot() + data_), cache(cacheDir());
     pm_config config{sizeof(pm_config), dataDir, cache};
     Vault vault;
     pm_status status = storageFor(folder_)(out(storage));
@@ -197,14 +329,10 @@ void VaultController::openLocalVault()
         reportError(status);
 }
 
-void VaultController::setUp(const QUrl& url, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew)
+void VaultController::setUp(const QString& folder, const QString& name, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew)
 {
     if (busy_ || status_ != Setup)
         return;
-    const bool onedrive = url.scheme() == u"onedrive" && oneDriveReady_;
-    const QString folder = onedrive ? u"onedrive:"_s : url.toLocalFile();
-    if (folder.isEmpty() || (!onedrive && !QDir(folder).exists()))
-        return setError(tr("Choose a folder for the vault."));
     clearError();
     setBusy(true);
     // The local copy. Only kept if everything works.
@@ -222,12 +350,14 @@ void VaultController::setUp(const QUrl& url, std::function<Opened(const pm_confi
             const auto fail = [=, this] {
                 setBusy(false);
                 QDir(dataRoot() + data).removeRecursively();
+                if (isNew && folder != u"onedrive:")
+                    QDir(folder).removeRecursively(); // made just for this vault
             };
             if (o.status != PM_OK) {
                 o.vault.reset();
                 fail();
                 if (o.status == PM_ERR_CONFLICT)
-                    setError(tr("That folder already has a vault. Choose \"Add existing vault\" instead."));
+                    setError(tr("There is already a vault there. Choose \"Add existing vault\" instead."));
                 else if (o.status == PM_ERR_NOT_FOUND)
                     setError(tr("There is no vault in that folder."));
                 else if (o.status == PM_ERR_WRONG_CREDENTIALS)
@@ -239,10 +369,10 @@ void VaultController::setUp(const QUrl& url, std::function<Opened(const pm_confi
             const auto finish = [=, this] {
                 vault_ = o.vault;
                 folder_ = folder;
-                QSettings settings;
-                settings.setValue(u"vault/folder"_s, folder);
-                settings.setValue(u"vault/data"_s, data);
-                settings.sync();
+                data_ = data;
+                auto list = known();
+                list << Known{name, folder, data};
+                saveKnown(list, data);
                 setBusy(false);
                 unlocked();
                 lastPassword_ = QDateTime::currentDateTimeUtc();
@@ -266,17 +396,26 @@ void VaultController::setUp(const QUrl& url, std::function<Opened(const pm_confi
         });
 }
 
-void VaultController::createVault(const QUrl& folder, const QString& name, const QString& password)
+void VaultController::createVault(const QString& name, const QString& password, bool onOneDrive)
 {
+    if (busy_ || status_ != Setup)
+        return;
+    if (name.trimmed().isEmpty())
+        return setError(tr("Give the vault a name."));
     if (password.size() < minPasswordLength)
         return setError(tr("Use a master password of at least %1 characters.").arg(minPasswordLength));
+    if (onOneDrive && !oneDriveReady_)
+        return setError(tr("Sign in to OneDrive first."));
+    const QString folder = onOneDrive ? u"onedrive:"_s : makeVaultFolder(name);
+    if (folder.isEmpty())
+        return setError(tr("A folder for the vault couldn't be created in %1.").arg(vaultsFolder()));
     auto pw = shared(secret(password));
-    setUp(folder,
+    setUp(folder, name.trimmed(),
           [=](const pm_config& config, pm_storage* storage) {
               Opened o;
               Secret key;
               Vault vault;
-              o.status = pm_vault_create(&config, storage, Text(name), pw.get(), out(key), out(vault));
+              o.status = pm_vault_create(&config, storage, Text(name.trimmed()), pw.get(), out(key), out(vault));
               o.key = std::move(key);
               o.vault = std::move(vault);
               return o;
@@ -284,13 +423,22 @@ void VaultController::createVault(const QUrl& folder, const QString& name, const
           true);
 }
 
-void VaultController::addExistingVault(const QUrl& folder, const QString& password, const QString& secretKey)
+void VaultController::addExistingVault(const QUrl& url, const QString& password, const QString& secretKey)
 {
+    if (busy_ || status_ != Setup)
+        return;
+    const bool onedrive = url.scheme() == u"onedrive" && oneDriveReady_;
+    const QString folder = onedrive ? u"onedrive:"_s : QDir::cleanPath(url.toLocalFile());
+    if (folder.isEmpty() || (!onedrive && !QDir(folder).exists()))
+        return setError(tr("Choose the folder that has the vault."));
+    const auto list = known();
+    if (std::ranges::find(list, folder, &Known::folder) != list.end())
+        return setError(tr("That vault is already set up on this device."));
     Secret key;
     if (pm_secret_key_parse(secret(secretKey.toUtf8()).get(), out(key)) != PM_OK)
         return setError(tr("That secret key has a typing mistake. It starts with PM1 and has 8 groups of 7 characters."));
     auto pw = shared(secret(password)), sharedKey = shared(std::move(key));
-    setUp(folder,
+    setUp(folder, {}, // its name is only known once it is open
           [=](const pm_config& config, pm_storage* storage) {
               Opened o;
               Vault vault;
@@ -311,6 +459,11 @@ void VaultController::unlocked()
     Secret name;
     pm_vault_get_name(vault_.get(), out(name));
     name_ = toQString(name.get());
+    auto list = known(); // it may have been renamed on another device
+    if (const auto it = std::ranges::find(list, data_, &Known::data); it != list.end() && it->name != name_) {
+        it->name = name_;
+        saveKnown(list, data_);
+    }
     failures_ = 0;
     clearError();
     refresh();
@@ -508,7 +661,8 @@ bool VaultController::saveRecoverySheet(const QUrl& url)
     const QString path = url.toLocalFile();
     if (recoveryKey_.isEmpty() || path.isEmpty())
         return false;
-    if (!usesOneDrive() && QDir::cleanPath(path).startsWith(QDir::cleanPath(folder_) + u'/')) {
+    const QString clean = QDir::cleanPath(path);
+    if (clean.startsWith(QDir::cleanPath(vaultsFolder()) + u'/') || (!usesOneDrive() && clean.startsWith(QDir::cleanPath(folder_) + u'/'))) {
         setError(tr("Don't keep the recovery sheet in the vault folder: anyone who gets the vault would have both."));
         return false;
     }
@@ -754,12 +908,21 @@ void VaultController::sync()
                 r.warnings << toQString(pm_changes_warning(changes.get(), i));
             return r;
         },
-        [this](const Result& r) {
+        [this, vault = vault_](const Result& r) {
             syncing_ = false;
             Q_EMIT syncingChanged();
             const bool again = std::exchange(syncAgain_, false);
+            if (status_ == Locked && !vault_) // perhaps because this sync still had it. Queued, to let go of it first.
+                QMetaObject::invokeMethod(this, [this] {
+                    if (status_ == Locked && !vault_) {
+                        clearError();
+                        openLocalVault();
+                    }
+                }, Qt::QueuedConnection);
             if (status_ != Unlocked)
                 return;
+            if (vault != vault_) // another vault was opened meanwhile
+                return syncSoon_.start();
             if (r.status == PM_ERR_KEY_CHANGED)
                 lock();
             else

@@ -61,6 +61,33 @@ Kirigami.ApplicationWindow {
         ]
     }
 
+    function showVaults() { vaultsDialog.open(); }
+    Kirigami.Dialog {
+        id: vaultsDialog
+        objectName: "vaultsDialog"
+        title: qsTr("Vaults")
+        preferredWidth: Kirigami.Units.gridUnit * 18
+        standardButtons: Kirigami.Dialog.NoButton
+        customFooterActions: Kirigami.Action {
+            text: qsTr("Add a vault…")
+            icon.name: "list-add"
+            onTriggered: { vaultsDialog.close(); root.leave(() => Vault.addAnother()); }
+        }
+        ColumnLayout {
+            spacing: 0
+            Repeater {
+                model: Vault.vaults
+                Controls.ItemDelegate {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    icon.name: modelData.current ? "checkmark" : "folder-locked"
+                    text: modelData.name
+                    onClicked: { const id = modelData.vaultId; vaultsDialog.close(); root.leave(() => Vault.selectVault(id)); }
+                }
+            }
+        }
+    }
+
     header: ColumnLayout {
         spacing: 0
         Kirigami.InlineMessage {
