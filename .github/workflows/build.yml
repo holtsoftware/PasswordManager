@@ -126,3 +126,76 @@ jobs:
           arch: x86_64
           target: default
           script: packaging/android/test-core.sh build-x86_64 "$ANDROID_NDK_HOME" x86_64-linux-android
+  android-app:
+    runs-on: ubuntu-latest
+    env:
+      KF_VERSION: v6.24.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build libgl-dev
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Qt for this machine
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          modules: qtshadertools
+          dir: ${{ github.workspace }}/qt-host
+          cache: true
+      - run: echo "QT_HOST=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - name: Install Qt for Android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          host: all_os
+          target: android
+          arch: android_x86_64
+          modules: qtnetworkauth qtshadertools
+          dir: ${{ github.workspace }}/qt-android
+          cache: true
+      - run: echo "QT_ANDROID=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v6
+        id: kf
+        with:
+          path: kf
+          key: kf-android-x86_64-${{ env.KF_VERSION }}-qt6.10.2
+      - name: Build Kirigami
+        if: steps.kf.outputs.cache-hit != 'true'
+        run: packaging/android/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"
+      - uses: actions/cache/save@v6
+        if: steps.kf.outputs.cache-hit != 'true'
+        with:
+          path: kf
+          key: ${{ steps.kf.outputs.cache-primary-key }}
+      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install openssl:x64-android nlohmann-json:x64-android
+      - name: Build the app
+        run: |
+          libs="$VCPKG_INSTALLATION_ROOT/installed/x64-android"
+          "$QT_ANDROID/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DQT_HOST_PATH="$QT_HOST" -DANDROID_PLATFORM=android-28 -DPM_ALLOW_SCREENSHOTS=ON -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" \
+            -DECM_DIR="$PWD/kf/share/ECM/cmake" "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
+          cmake --build build --target apk -- -k 0
+          find build -name '*.apk'
+          cp "$(find build -name '*.apk' | head -1)" passwordmanager-x86_64.apk
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start it in the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          script: packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-emulator
+          path: |
+            android-screenshots
+            passwordmanager-x86_64.apk
+          if-no-files-found: ignore

@@ -9,6 +9,23 @@
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+static void copySecretOnAndroid(const QString& text)
+{
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    QJniObject::callStaticMethod<void>("io/github/holtsoftware/passwordmanager/Device", "copySecret",
+                                       "(Landroid/content/Context;Ljava/lang/String;)V", context.object(),
+                                       QJniObject::fromString(text).object<jstring>());
+}
+static void clearClipboardOnAndroid()
+{
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    QJniObject::callStaticMethod<void>("io/github/holtsoftware/passwordmanager/Device", "clearClipboard",
+                                       "(Landroid/content/Context;)V", context.object());
+}
+#endif
+
 static QByteArray hash(const QString& s) { return QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha256); }
 
 Clipboard::Clipboard(QObject* parent) : QObject(parent)
@@ -22,6 +39,11 @@ Clipboard::~Clipboard() { clearSecret(); }
 
 void Clipboard::copySecret(const QString& text)
 {
+    copied_ = hash(text);
+    timer_.start();
+#ifdef Q_OS_ANDROID
+    copySecretOnAndroid(text);
+#else
     auto* data = new QMimeData;
     data->setText(text);
     data->setData(u"x-kde-passwordManagerHint"_s, "secret"); // Klipper then leaves it out of its history
@@ -33,8 +55,7 @@ void Clipboard::copySecret(const QString& text)
     data->setData(u"application/x-qt-windows-mime;value=\"ExcludeClipboardContentFromMonitorProcessing\""_s, no);
 #endif
     QGuiApplication::clipboard()->setMimeData(data);
-    copied_ = hash(text);
-    timer_.start();
+#endif
 }
 
 void Clipboard::copy(const QString& text)
@@ -47,6 +68,13 @@ void Clipboard::copy(const QString& text)
 void Clipboard::clearSecret()
 {
     timer_.stop();
+#ifdef Q_OS_ANDROID
+    // Android only lets the app in front read the clipboard. From behind, clear it without checking.
+    if (!copied_.isEmpty() && qGuiApp && QGuiApplication::applicationState() != Qt::ApplicationActive) {
+        copied_.clear();
+        return clearClipboardOnAndroid();
+    }
+#endif
     if (!copied_.isEmpty() && qGuiApp && hash(QGuiApplication::clipboard()->text()) == copied_)
         QGuiApplication::clipboard()->clear();
     copied_.clear();

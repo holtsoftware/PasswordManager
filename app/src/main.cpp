@@ -24,8 +24,10 @@ int main(int argc, char* argv[])
     VaultController::setInstance(&controller);
     BrowserBridge bridge(&controller);
     BrowserBridge::setInstance(&bridge);
+#ifndef Q_OS_ANDROID
     if (!bridge.listen(BrowserBridge::defaultSocketPath()))
         qWarning("Browsers can't connect: is Password Manager already running?");
+#endif
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
