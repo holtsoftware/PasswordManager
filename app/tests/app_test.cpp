@@ -996,14 +996,17 @@ private Q_SLOTS:
         const auto editing = [&] { return item("entryPage")->property("editing").toBool(); };
         // Entries open read-only, but everything can be copied.
         QVERIFY(!editing());
-        for (const char* hidden : {"title", "usernames", "generate", "fieldMenuButton"})
+        for (const char* hidden : {"title", "usernames", "password", "generate", "fieldMenuButton"})
             QVERIFY(!item(hidden));
-        QVERIFY(item("password")->property("readOnly").toBool());
         QCOMPARE(item("readOnlyValue")->property("text").toString(), u"Typing"_s);
         QVERIFY(item("readOnlyValue")->property("readOnly").toBool());
         QMetaObject::invokeMethod(item("copyValue"), "clicked");
         QCOMPARE(QGuiApplication::clipboard()->text(), u"Typing"_s);
-        item("password")->forceActiveFocus();
+        QVERIFY(!item("fieldValue")->property("text").toString().contains(u"old"_s)); // hidden at first
+        QMetaObject::invokeMethod(item("reveal"), "clicked");
+        QTRY_COMPARE(item("fieldValue")->property("text").toString(), u"old"_s);
+        QMetaObject::invokeMethod(item("reveal"), "clicked");
+        item("fieldValue")->forceActiveFocus();
         QTest::keyClick(w, Qt::Key_X);
         QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier); // does nothing here
         QVERIFY(!item("entryPage")->property("editor").value<EntryEditor*>()->isModified());

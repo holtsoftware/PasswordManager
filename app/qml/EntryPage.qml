@@ -256,6 +256,12 @@ Kirigami.ScrollablePage {
         }
     }
 
+    component ValueLabel: Kirigami.SelectableLabel {
+        Layout.fillWidth: true
+        Layout.alignment: Qt.AlignVCenter
+        textFormat: TextEdit.PlainText // what is in an entry is never formatting
+        wrapMode: TextEdit.Wrap
+    }
     // One value that can be read and copied.
     component ReadOnlyRow: RowLayout {
         id: row
@@ -263,10 +269,8 @@ Kirigami.ScrollablePage {
         property bool website: false
         visible: !page.editing && value !== ""
         Layout.fillWidth: true
-        Controls.TextField {
-            Layout.fillWidth: true
+        ValueLabel {
             objectName: "readOnlyValue"
-            readOnly: true
             text: row.value
         }
         Controls.ToolButton {
@@ -392,11 +396,18 @@ Kirigami.ScrollablePage {
                 Kirigami.FormData.label: page.label(modelData) + ":"
                 Layout.fillWidth: true
 
+                ValueLabel {
+                    objectName: "fieldValue"
+                    visible: !page.editing && !field.isOtp && !field.isPasskey
+                    font.family: field.isPassword ? "monospace" : Kirigami.Theme.defaultFont.family
+                    wrapMode: field.isPassword ? TextEdit.WrapAnywhere : TextEdit.Wrap
+                    text: !visible ? "" : field.revealed ? field.value() : "••••••••••••"
+                }
                 Controls.TextField {
                     Layout.fillWidth: true
                     objectName: "password"
-                    visible: field.isPassword
-                    readOnly: !page.editing || !field.revealed
+                    visible: field.isPassword && page.editing
+                    readOnly: !field.revealed
                     font.family: "monospace"
                     // The real password only reaches the UI once it is revealed.
                     text: !field.isPassword ? "" : field.revealed ? field.value() : "••••••••••••"
@@ -405,8 +416,8 @@ Kirigami.ScrollablePage {
                 }
                 Controls.TextArea {
                     Layout.fillWidth: true
-                    visible: !field.isPassword && !field.isOtp && !field.isPasskey
-                    readOnly: !page.editing || !field.revealed
+                    visible: page.editing && !field.isPassword && !field.isOtp && !field.isPasskey
+                    readOnly: !field.revealed
                     text: field.isPassword || field.isOtp || field.isPasskey ? "" : field.revealed ? field.value() : "••••••••••••"
                     wrapMode: TextEdit.Wrap
                     onTextChanged: if (page.editing && field.revealed && activeFocus) page.editor.setValue(field.modelData.fieldId, text)
