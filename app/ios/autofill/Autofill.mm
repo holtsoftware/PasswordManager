@@ -73,6 +73,7 @@ using namespace Qt::StringLiterals;
     _table.dataSource = self;
     _table.delegate = self;
     _table.hidden = YES;
+    _table.estimatedSectionHeaderHeight = 60;
     _table.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
     UILayoutGuide* area = self.view.safeAreaLayoutGuide;
@@ -217,7 +218,34 @@ using namespace Qt::StringLiterals;
 }
 
 - (NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _logins.size(); }
-- (NSString*)tableView:(UITableView*)table titleForHeaderInSection:(NSInteger)section
+// In a view of our own, because iOS cuts off a plain title after one line.
+- (UIView*)tableView:(UITableView*)table viewForHeaderInSection:(NSInteger)section
+{
+    NSString* const text = [self hint];
+    if (!text)
+        return nil;
+    UITableViewHeaderFooterView* header = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
+    UILabel* label = [[UILabel alloc] init];
+    label.text = text;
+    label.numberOfLines = 0;
+    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    label.textColor = UIColor.secondaryLabelColor;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [header.contentView addSubview:label];
+    UILayoutGuide* area = header.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:area.leadingAnchor],
+        [label.trailingAnchor constraintEqualToAnchor:area.trailingAnchor],
+        [label.topAnchor constraintEqualToAnchor:area.topAnchor],
+        [label.bottomAnchor constraintEqualToAnchor:area.bottomAnchor],
+    ]];
+    return header;
+}
+- (CGFloat)tableView:(UITableView*)table heightForHeaderInSection:(NSInteger)section
+{
+    return [self hint] ? UITableViewAutomaticDimension : 0;
+}
+- (NSString*)hint
 {
     if (_search.text.length > 0)
         return nil;
