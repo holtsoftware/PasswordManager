@@ -339,6 +339,19 @@ TEST_CASE("C API: passkeys sync, belong to one site, and go when they are remove
 
     r.credential_ids = nullptr;
     r.credential_id_count = 0;
+    r.origin = str("android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    CHECK(pm_passkey_find(b.vault, &r, list.out()) == PM_ERR_INVALID_ARG); // an app nobody checked
+    CHECK(pm_passkey_get(b.vault, &r, &login, got.out()) == PM_ERR_INVALID_ARG);
+    CHECK(pm_passkey_create(b.vault, &r, &login, got.out()) == PM_ERR_INVALID_ARG);
+    r.app_verified = true;
+    CHECK(pm_passkey_get(b.vault, &r, &login, got.out()) == PM_OK);
+    r.client_data_hash = bytes("12345678901234567890123456789012");
+    CHECK(pm_passkey_get(b.vault, &r, &login, got.out()) == PM_ERR_INVALID_ARG); // only for browsers
+    r.app_verified = false;
+    r.origin = str("https://example.com");
+    REQUIRE(pm_passkey_get(b.vault, &r, &login, got.out()) == PM_OK);
+    CHECK(part(got, PM_PASSKEY_CLIENT_DATA_JSON).empty());
+    r.client_data_hash = {};
     r.origin = str("https://other.example");
     r.rp_id = str("other.example");
     REQUIRE(pm_passkey_find(b.vault, &r, list.out()) == PM_OK);

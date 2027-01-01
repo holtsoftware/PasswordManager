@@ -96,16 +96,29 @@ Bytes authenticator_data(const Passkey& k, bool user_verified, bool creating)
     return out;
 }
 
-void check(const Passkey& k, std::string_view origin)
+void check(const Passkey& k, const PasskeyRequest& r)
 {
-    if (!rp_id_allowed(origin, k.rp_id))
+    const auto hash = r.client_data_hash.size();
+    if (!rp_id_allowed(r.origin, k.rp_id, r.app_verified) || (hash != 0 && (hash != 32 || is_app_origin(r.origin))))
         throw Error(PM_ERR_INVALID_ARG);
 }
 
 }
 
-bool rp_id_allowed(std::string_view origin, std::string_view rp_id)
+constexpr std::string_view app_prefix = "android:apk-key-hash:";
+
+bool is_app_origin(std::string_view origin) { return origin.starts_with(app_prefix); }
+
+bool rp_id_allowed(std::string_view origin, std::string_view rp_id, bool app_verified)
 {
+    if (is_app_origin(origin)) {
+        // The hash is SHA-256 in base64url. Nothing in it needs escaping in the client data either.
+        const auto hash = origin.substr(app_prefix.size());
+        const bool plain = hash.size() == 43 && std::ranges::all_of(hash, [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        });
+        return app_verified && plain && rp_id != "localhost" && rp_id_allowed("https://" + std::string(rp_id), rp_id);
+    }
     const Origin o = parse_origin(origin);
     if (o.host.empty() || rp_id.empty())
         return false;
@@ -178,9 +191,9 @@ Passkey decode_passkey(View in)
     return k;
 }
 
-PasskeyAnswer answer_create(const Passkey& k, std::string_view origin, View challenge, bool user_verified)
+PasskeyAnswer answer_create(const Passkey& k, const PasskeyRequest& request)
 {
-    check(k, origin);
+    check(k, request);
     const Key key = load(k);
     std::uint8_t point[65]; // 4, x, y
     std::size_t size = 0;
@@ -196,8 +209,9 @@ PasskeyAnswer answer_create(const Passkey& k, std::string_view origin, View chal
     cose.integer(-3); cose.bytes({point + 33, 32});
 
     PasskeyAnswer a;
-    a.client_data_json = client_data("webauthn.create", origin, challenge);
-    a.authenticator_data = authenticator_data(k, user_verified, true);
+    if (request.client_data_hash.empty())
+        a.client_data_json = client_data("webauthn.create", request.origin, request.challenge);
+    a.authenticator_data = authenticator_data(k, request.user_verified, true);
     a.authenticator_data.insert(a.authenticator_data.end(), 16, 0); // no authenticator model given
     a.authenticator_data.push_back(static_cast<std::uint8_t>(k.credential_id.size() >> 8));
     a.authenticator_data.push_back(static_cast<std::uint8_t>(k.credential_id.size()));
@@ -219,15 +233,19 @@ PasskeyAnswer answer_create(const Passkey& k, std::string_view origin, View chal
     return a;
 }
 
-PasskeyAnswer answer_get(const Passkey& k, std::string_view origin, View challenge, bool user_verified)
+PasskeyAnswer answer_get(const Passkey& k, const PasskeyRequest& request)
 {
-    check(k, origin);
+    check(k, request);
     const Key key = load(k);
     PasskeyAnswer a;
-    a.client_data_json = client_data("webauthn.get", origin, challenge);
-    a.authenticator_data = authenticator_data(k, user_verified, false);
+    if (request.client_data_hash.empty())
+        a.client_data_json = client_data("webauthn.get", request.origin, request.challenge);
+    a.authenticator_data = authenticator_data(k, request.user_verified, false);
     Bytes message = a.authenticator_data;
-    put(message, sha256(a.client_data_json));
+    if (request.client_data_hash.empty())
+        put(message, sha256(a.client_data_json));
+    else
+        put(message, request.client_data_hash);
     const std::unique_ptr<EVP_MD_CTX, MdFree> ctx(EVP_MD_CTX_new());
     std::size_t size = 0;
     require(ctx && EVP_DigestSignInit(ctx.get(), nullptr, EVP_sha256(), nullptr, key.get()) == 1);

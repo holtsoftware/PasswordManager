@@ -21,15 +21,23 @@ Passkey decode_passkey(crypto::View in);
 
 // Whether a page at `origin` may use passkeys of `rp_id`: its own host or a parent domain, and only over
 // HTTPS (or on localhost). This is what makes passkeys safe against phishing.
-bool rp_id_allowed(std::string_view origin, std::string_view rp_id);
+// An Android app ("android:apk-key-hash:...") may use those of a website that allows it, which `app_verified` says.
+bool is_app_origin(std::string_view origin);
+bool rp_id_allowed(std::string_view origin, std::string_view rp_id, bool app_verified = false);
 
+struct PasskeyRequest {
+    std::string_view origin;
+    crypto::View challenge;
+    bool user_verified = false; // the master password or system authentication was just checked, not only a click
+    bool app_verified = false;
+    crypto::View client_data_hash = {}; // from a browser that makes its own client data, or empty
+};
 struct PasskeyAnswer {
     crypto::Bytes client_data_json, authenticator_data;
     crypto::Bytes attestation_object, public_key; // when creating. The public key is SubjectPublicKeyInfo.
     crypto::Bytes signature;                      // when signing in
 };
-// `user_verified`: the master password or system authentication was just checked, not only a click.
-PasskeyAnswer answer_create(const Passkey& key, std::string_view origin, crypto::View challenge, bool user_verified);
-PasskeyAnswer answer_get(const Passkey& key, std::string_view origin, crypto::View challenge, bool user_verified);
+PasskeyAnswer answer_create(const Passkey& key, const PasskeyRequest& request);
+PasskeyAnswer answer_get(const Passkey& key, const PasskeyRequest& request);
 
 }

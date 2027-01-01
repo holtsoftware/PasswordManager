@@ -52,7 +52,7 @@ TEST_CASE("Only the right websites may use a passkey")
 TEST_CASE("A website can register a passkey and check a login")
 {
     const Passkey key = decode_passkey(encode_passkey(create_passkey("example.com", user_id, "adam", "Adam")));
-    const auto made = answer_create(key, "https://login.example.com", challenge, true);
+    const auto made = answer_create(key, {.origin = "https://login.example.com", .challenge = challenge, .user_verified = true});
     CHECK(str(made.client_data_json)
           == R"({"type":"webauthn.create","challenge":"-_8AEA","origin":"https://login.example.com","crossOrigin":false})");
 
@@ -79,7 +79,7 @@ TEST_CASE("A website can register a passkey and check a login")
     REQUIRE(spki.size() == 91);
     CHECK((crypto::equal(spki.subspan(27, 32), x) && crypto::equal(spki.last(32), y)));
 
-    const auto login = answer_get(key, "https://example.com", challenge, false);
+    const auto login = answer_get(key, {.origin = "https://example.com", .challenge = challenge, .user_verified = false});
     CHECK(login.authenticator_data.size() == 37);
     CHECK(login.authenticator_data[32] == 0x19); // not claimed as verified
     Bytes message = login.authenticator_data;
@@ -88,7 +88,44 @@ TEST_CASE("A website can register a passkey and check a login")
     CHECK(verify(made.public_key, message, login.signature));
     message[0] ^= 1;
     CHECK_FALSE(verify(made.public_key, message, login.signature));
-    CHECK_THROWS_AS(answer_get(key, "https://evil.net", challenge, true), Error);
+    CHECK_THROWS_AS(answer_get(key, {.origin = "https://evil.net", .challenge = challenge, .user_verified = true}), Error);
+}
+
+TEST_CASE("An app needs the website's permission")
+{
+    const std::string app = "android:apk-key-hash:" + std::string(41, 'A') + "-_";
+    CHECK(rp_id_allowed(app, "example.com", true));
+    CHECK_FALSE(rp_id_allowed(app, "example.com"));
+    for (const char* rp : {"", "com", "localhost", "192.168.0.1", ".example.com", "example.com/path", "EXAMPLE.com", "example.com:443"})
+        CHECK_FALSE(rp_id_allowed(app, rp, true));
+    for (const std::string& bad : {app + "A", app.substr(0, app.size() - 1), app.substr(0, app.size() - 1) + "\"",
+                                   app.substr(0, app.size() - 1) + "=", "ios:" + app, std::string("android:apk-key-hash:")})
+        CHECK_FALSE(rp_id_allowed(bad, "example.com", true));
+    CHECK_FALSE(rp_id_allowed("https://evil.net", "example.com", true)); // doesn't help a website
+
+    const Passkey key = create_passkey("example.com", user_id, "adam", "Adam");
+    const auto a = answer_get(key, {.origin = app, .challenge = challenge, .app_verified = true});
+    CHECK(str(a.client_data_json) == R"({"type":"webauthn.get","challenge":"-_8AEA","origin":")" + app + R"(","crossOrigin":false})");
+    CHECK_THROWS_AS(answer_get(key, {.origin = app, .challenge = challenge}), Error);
+}
+
+TEST_CASE("A browser can have its own client data signed")
+{
+    const Passkey key = create_passkey("example.com", user_id, "adam", "Adam");
+    const Bytes theirs = hash(challenge);
+    const auto made = answer_create(key, {.origin = "https://example.com", .challenge = challenge, .client_data_hash = theirs});
+    const auto login = answer_get(key, {.origin = "https://example.com", .challenge = challenge, .client_data_hash = theirs});
+    CHECK((made.client_data_json.empty() && login.client_data_json.empty()));
+    Bytes message = login.authenticator_data;
+    message.insert(message.end(), theirs.begin(), theirs.end());
+    CHECK(verify(made.public_key, message, login.signature));
+
+    const Bytes half(theirs.begin(), theirs.begin() + 16);
+    CHECK_THROWS_AS(answer_get(key, {.origin = "https://example.com", .challenge = challenge, .client_data_hash = half}), Error);
+    CHECK_THROWS_AS(answer_get(key, {.origin = "https://evil.net", .challenge = challenge, .client_data_hash = theirs}), Error);
+    // An app could hide what is signed behind a hash.
+    const std::string app = "android:apk-key-hash:" + std::string(43, 'A');
+    CHECK_THROWS_AS(answer_get(key, {.origin = app, .challenge = challenge, .app_verified = true, .client_data_hash = theirs}), Error);
 }
 
 TEST_CASE("Damaged passkeys are rejected")
@@ -98,8 +135,8 @@ TEST_CASE("Damaged passkeys are rejected")
         CHECK_THROWS_AS(decode_passkey({good.data(), n}), Error);
     auto key = decode_passkey(good);
     key.private_key.resize(10);
-    CHECK_THROWS_AS(answer_get(key, "https://example.com", user_id, true), Error);
+    CHECK_THROWS_AS(answer_get(key, {.origin = "https://example.com", .challenge = user_id, .user_verified = true}), Error);
     key = decode_passkey(good);
     key.algorithm = -49; // one that a later version may add
-    CHECK_THROWS_AS(answer_get(key, "https://example.com", user_id, true), Error);
+    CHECK_THROWS_AS(answer_get(key, {.origin = "https://example.com", .challenge = user_id, .user_verified = true}), Error);
 }

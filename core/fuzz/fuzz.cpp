@@ -95,6 +95,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         case 4: pm::parse_secret_key(text); break;
         case 7:
             pm::rp_id_allowed(text, "example.com");
+            pm::rp_id_allowed(text, "example.com", true);
             pm::encode_passkey(pm::decode_passkey(in));
             break;
         case 6: pm::read_enpass(text); break;

@@ -285,10 +285,16 @@ PM_API pm_status pm_entry_hotp_next(pm_entry* entry, const pm_id* field, pm_secr
  */
 typedef struct {
     uint32_t struct_size; /* sizeof(pm_passkey_request) */
-    pm_str origin;        /* such as "https://login.example.com" */
+    pm_str origin;        /* such as "https://login.example.com", or "android:apk-key-hash:..." for an Android app */
     pm_str rp_id;         /* such as "example.com" */
     pm_bytes challenge;
     bool user_verified;   /* the master password or system authentication was just checked */
+    /* For apps: whether https://<rp_id>/.well-known/assetlinks.json was just read and allows this app, with this
+       signing key, to get logins. Apps are refused without it, or any app could use any website's passkeys. */
+    bool app_verified;
+    /* If a trusted browser makes its own client data, the SHA-256 hash of that. It is signed instead of ours, and
+       PM_PASSKEY_CLIENT_DATA_JSON is then empty. Only for websites. Usually empty. */
+    pm_bytes client_data_hash;
     const pm_bytes* credential_ids; /* allowed when signing in, excluded when creating. Can be empty. */
     size_t credential_id_count;
     pm_str rp_name;                 /* the rest is only for creating */

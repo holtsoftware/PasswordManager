@@ -287,8 +287,16 @@ std::string check_request(const pm_passkey_request* r)
 {
     need(r && r->struct_size >= sizeof(pm_passkey_request) && (r->credential_ids || r->credential_id_count == 0));
     std::string rp = text(r->rp_id);
-    need(rp_id_allowed(text(r->origin), rp) && r->challenge.len > 0);
+    const std::string origin = text(r->origin);
+    need(rp_id_allowed(origin, rp, r->app_verified) && r->challenge.len > 0);
+    need(r->client_data_hash.len == 0 || (r->client_data_hash.len == 32 && !is_app_origin(origin)));
     return rp;
+}
+
+// `origin` has to outlive it.
+PasskeyRequest to_request(const pm_passkey_request* r, const std::string& origin)
+{
+    return {origin, view(r->challenge), r->user_verified, r->app_verified, view(r->client_data_hash)};
 }
 
 bool lists(const pm_passkey_request* r, const Passkey& k)
@@ -997,7 +1005,7 @@ pm_status pm_passkey_create(pm_vault* v, const pm_passkey_request* r, const pm_i
 {
     return guard([&] {
         need_all(v, out);
-        const std::string rp = check_request(r);
+        const std::string rp = check_request(r), origin = text(r->origin);
         for (const auto& [id, info] : v->impl->infos())
             if (has_passkey(info, rp))
                 for (const auto& k : passkeys(*v->impl, id, rp))
@@ -1006,7 +1014,7 @@ pm_status pm_passkey_create(pm_vault* v, const pm_passkey_request* r, const pm_i
 
         const Passkey key = create_passkey(rp, view(r->user_id), text(r->user_name), text(r->user_display_name));
         auto a = std::make_unique<pm_passkey_answer>();
-        a->answer = answer_create(key, text(r->origin), view(r->challenge), r->user_verified);
+        a->answer = answer_create(key, to_request(r, origin));
         a->credential_id = key.credential_id;
         a->user_id = key.user_id;
 
@@ -1032,12 +1040,12 @@ pm_status pm_passkey_get(pm_vault* v, const pm_passkey_request* r, const pm_id* 
 {
     return guard([&] {
         need_all(v, entry, out);
-        const std::string rp = check_request(r);
+        const std::string rp = check_request(r), origin = text(r->origin);
         for (const auto& k : passkeys(*v->impl, to_id(*entry), rp)) {
             if (r->credential_id_count > 0 && !lists(r, k))
                 continue;
             auto a = std::make_unique<pm_passkey_answer>();
-            a->answer = answer_get(k, text(r->origin), view(r->challenge), r->user_verified);
+            a->answer = answer_get(k, to_request(r, origin));
             a->credential_id = k.credential_id;
             a->user_id = k.user_id;
             *out = a.release();
