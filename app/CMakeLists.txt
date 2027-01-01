@@ -113,9 +113,10 @@ if(IOS)
     set_source_files_properties(ios/autofill/Autofill.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_include_directories(autofill PRIVATE src)
     target_compile_options(autofill PRIVATE -fapplication-extension)
-    target_link_options(autofill PRIVATE -fapplication-extension -e _NSExtensionMain -dead_strip)
+    target_link_options(autofill PRIVATE -fapplication-extension -dead_strip)
     target_link_libraries(autofill PRIVATE pmcore Qt6::Core OpenSSL::Crypto "-framework AuthenticationServices"
-        "-framework Foundation" "-framework LocalAuthentication" "-framework Security" "-framework UIKit")
+        "-framework Foundation" "-framework LocalAuthentication" "-framework Security" "-framework UIKit"
+        "-Wl,-e,_NSExtensionMain") # here, because it has to come after Qt's own -e, which is for apps
     set_target_properties(autofill PROPERTIES
         BUNDLE_EXTENSION appex
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/autofill/Info.plist.in)
