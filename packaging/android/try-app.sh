@@ -36,6 +36,7 @@ shot unlocked
 $ui Add || failed=1
 sleep 3
 shot new-entry
+tap 560 476 # Title. It has the focus already, but text typed while its keyboard connects can get mixed up
 adb shell input text zebra
 tap 560 710 # Username
 adb shell input text eve
@@ -45,6 +46,7 @@ shot new-entry-filled
 $ui Save || failed=1
 sleep 3
 shot saved
+$ui zebra || failed=1 # the title is what was typed
 adb shell settings put secure autofill_service $app/.VaultAutofillService
 adb shell dumpsys autofill | grep -i "service.*$app" | head -3
 if [ $# -ge 3 ]; then # fill in a login in another app

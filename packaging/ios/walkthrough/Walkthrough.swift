@@ -71,6 +71,14 @@ final class Walkthrough: XCTestCase {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
         sleep(4)
     }
+    // A face that is shown before iOS looks for one is ignored, and a slow simulator can take long to start looking.
+    func showFace(matching: Bool, until happened: XCUIElement) {
+        for _ in 1...4 where !happened.exists {
+            showFace(matching: matching)
+            if !matching { XCTAssertFalse(element("Add").exists, "A wrong face opened the vault") }
+            _ = happened.waitForExistence(timeout: 10)
+        }
+    }
     func tapPasswordField(_ index: Int) {
         let fields = app.textFields.matching(NSPredicate(format: "identifier CONTAINS 'PasswordField'"))
         XCTAssertGreaterThan(fields.count, index)
@@ -132,22 +140,23 @@ final class Walkthrough: XCTestCase {
         sleep(5)
         XCTAssertFalse(element("Add").exists, "It opened without asking for a face")
         shot("12-asking")
-        showFace(matching: true)
+        showFace(matching: true, until: element("Add"))
         shot("13-right-face")
-        XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault")
+        XCTAssertTrue(element("Add").exists, "The right face didn't open the vault")
 
         app.terminate()
         app.launch()
         tap("Unlock with Face ID", wait: 60)
         sleep(5)
-        showFace(matching: false)
-        shot("14-wrong-face")
-        XCTAssertFalse(element("Add").exists, "A wrong face opened the vault")
         let again = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Try Face ID Again"]
-        if again.waitForExistence(timeout: 5) { again.tap() } else { tap("Unlock with Face ID") }
+        showFace(matching: false, until: again)
+        shot("14-wrong-face")
+        XCTAssertTrue(again.exists, "iOS didn't notice the wrong face")
+        XCTAssertFalse(element("Add").exists, "A wrong face opened the vault")
+        again.tap()
         sleep(2)
-        showFace(matching: true)
-        XCTAssertTrue(element("Add").waitForExistence(timeout: 30), "The right face didn't open the vault after a wrong one")
+        showFace(matching: true, until: element("Add"))
+        XCTAssertTrue(element("Add").exists, "The right face didn't open the vault after a wrong one")
         shot("15-unlocked-with-face")
     }
 }

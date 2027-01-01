@@ -31,7 +31,7 @@ Kirigami.OverlayDrawer {
         property int depth: 0
         property bool parentRow: false
         property bool open: true
-        signal toggled
+        signal expandClicked // "toggled" is a signal of every button
         width: ListView.view?.width ?? parent?.width ?? 0
         contentItem: RowLayout {
             spacing: Kirigami.Units.smallSpacing
@@ -46,7 +46,7 @@ Kirigami.OverlayDrawer {
                 icon.height: Kirigami.Units.iconSizes.small
                 display: Controls.AbstractButton.IconOnly
                 text: row.open ? qsTr("Collapse") : qsTr("Expand")
-                onClicked: row.toggled()
+                onClicked: row.expandClicked()
             }
             Controls.Label {
                 Layout.fillWidth: true
@@ -154,7 +154,7 @@ Kirigami.OverlayDrawer {
                     open: !drawer.collapsed[modelData.categoryId]
                     highlighted: Vault.category === modelData.categoryId
                     onClicked: drawer.choose(modelData.categoryId)
-                    onToggled: drawer.toggle(modelData.categoryId)
+                    onExpandClicked: drawer.toggle(modelData.categoryId)
                     function showMenu() {
                         if (Vault.allVaults)
                             return; // it can stand for categories of several vaults
