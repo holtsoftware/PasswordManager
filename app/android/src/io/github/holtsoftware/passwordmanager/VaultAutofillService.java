@@ -87,6 +87,7 @@ public final class VaultAutofillService extends AutofillService {
     @Override public void onSaveRequest(SaveRequest request, SaveCallback callback) {
         Bundle state = request.getClientState(); // from offerToSave()
         List<FillContext> contexts = request.getFillContexts();
+        Device.note("save: state " + (state != null) + ", contexts " + contexts.size());
         if (state == null || contexts.isEmpty()) {
             callback.onSuccess();
             return;
@@ -98,6 +99,7 @@ public final class VaultAutofillService extends AutofillService {
         List<String> usernames = typed(state, FillActivity.USERNAMES, typed);
         usernames.removeIf(String::isEmpty);
         String password = Fields.toSave(typed(state, FillActivity.PASSWORDS, typed), typed(state, NEW_PASSWORDS, typed));
+        Device.note("save: texts " + typed.size() + ", usernames " + usernames.size() + ", password " + !password.isEmpty());
         if (password.isEmpty()) {
             callback.onFailure(getString(R.string.save_unclear));
             return;

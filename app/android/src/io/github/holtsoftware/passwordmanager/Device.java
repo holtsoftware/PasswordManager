@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
+import android.util.Log;
 import android.view.WindowManager;
 import java.security.Key;
 import java.security.KeyStore;
@@ -41,6 +42,12 @@ public final class Device {
     static volatile boolean ready = false; // whether the C++ part is there to be called
 
     private Device() {}
+
+    /** For the emulator tests: what happened, and never what is in the vault or was typed. */
+    static void note(String what) {
+        if (allowScreenshots)
+            Log.i("PasswordManagerTest", what);
+    }
 
     static void onMain(Runnable work) { new Handler(Looper.getMainLooper()).post(work); }
 

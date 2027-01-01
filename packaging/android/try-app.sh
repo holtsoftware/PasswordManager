@@ -88,8 +88,7 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     for button in =Save =Update; do $ui "$button" 2 && { echo "Android asked to save what we filled in"; failed=1; }; done
 
     # Log in with an account that the vault doesn't have, save it, and have it filled in.
-    login_again() { adb shell am force-stop test.login; adb logcat -c; adb shell am start -W -n test.login/.Login; sleep 3; }
-    adb logcat -d > "$2/log-before-saving.txt"
+    login_again() { adb shell am force-stop test.login; adb logcat -d >> "$out/log-before-saving.txt"; adb logcat -c; adb shell am start -W -n test.login/.Login; sleep 3; }
     login_again
     type_in 540 600 mallory
     type_in 540 760 new-secret-1
@@ -114,7 +113,7 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     tap 540 976
     sleep 1
     shot save-filled
-    adb logcat -d -s TestLogin:I | tail -1 | grep "user=mallory password=new-secret-1" || { echo "The saved login wasn't filled in"; failed=1; }
+    adb logcat -d -s TestLogin:I | tail -1 | grep "user=mallory password=new-secret-1" || { echo "The saved login wasn't filled in"; failed=1; cat "$2/log-before-saving.txt" | grep -E "PasswordManagerTest|SaveActivity|AutofillS|AutofillManagerS|Background activity" | cut -c1-300 | tail -60; }
 fi
 adb logcat -d > "$2/log-last.txt"
 cat "$2/log-before-saving.txt" "$2/log-last.txt" > "$2/log.txt" 2>/dev/null

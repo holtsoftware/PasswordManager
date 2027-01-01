@@ -50,6 +50,7 @@ public final class SaveActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         setTitle(R.string.fill_from);
         login = getIntent().getIntExtra(NUMBER, 0) == number ? kept : null;
+        Device.note("save: window, login " + (login != null));
         if (login == null || login.app == null) { // another one came after it, or the app was ended
             finish();
             return;
@@ -111,6 +112,7 @@ public final class SaveActivity extends Activity {
     // "locked", or empty.
     static void compared(int id, String state, String entry, String title) {
         Device.onMain(() -> {
+            Device.note("save: compared, " + state);
             if (current == null || id != current.request)
                 return;
             switch (state) {
@@ -129,6 +131,7 @@ public final class SaveActivity extends Activity {
 
     static void saved(int id, boolean ok) {
         Device.onMain(() -> {
+            Device.note("save: saved " + ok);
             if (current != null && id == current.request)
                 current.done(ok ? R.string.save_done : R.string.save_failed);
         });
