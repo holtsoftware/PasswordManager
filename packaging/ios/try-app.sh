@@ -24,13 +24,33 @@ fail() {
 xcrun lipo -info "$bundle/passwordmanager"
 phone=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
 xcrun simctl list devices available | grep -B3 -m1 "$phone"
-step "Starting the simulator"
-sim boot "$phone"
-limit 400 xcrun simctl bootstatus "$phone" | tail -1
-sim spawn "$phone" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
-sim spawn "$phone" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 # a face for Face ID
-sim spawn "$phone" notifyutil -p com.apple.BiometricKit.enrollmentChanged
-sim install "$phone" "$bundle" || fail "The app can't be installed"
+# A new simulator starts hundreds of programs. With too little left for it, its graphics service ends, and the app with it.
+settle() {
+    for try in $(seq 40); do
+        load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+        [ "$load" -lt 12 ] && break
+        sleep 15
+    done
+    step "The computer's load is $load"
+}
+start_phone() {
+    step "Starting the simulator"
+    sim boot "$phone"
+    limit 400 xcrun simctl bootstatus "$phone" | tail -1
+    sim spawn "$phone" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+    sim spawn "$phone" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 # a face for Face ID
+    sim spawn "$phone" notifyutil -p com.apple.BiometricKit.enrollmentChanged
+    settle
+    sim install "$phone" "$bundle" || fail "The app can't be installed"
+}
+[ -n "${CI:-}" ] && sudo -n mdutil -a -i off > /dev/null 2>&1 # nobody searches for files there
+# Before the simulator starts, so that they don't compete.
+cd "$here/walkthrough" || exit 1
+xcodegen generate --quiet || exit 1
+step "Building the walkthrough"
+limit 900 xcodebuild build-for-testing -project Walkthrough.xcodeproj -scheme Walkthrough -derivedDataPath "$here/walkthrough/build" \
+    -destination "id=$phone" > "$out/build.txt" 2>&1 || { grep -E 'error' "$out/build.txt" | head -20; fail "The walkthrough can't be built"; }
+start_phone
 step "Starting the app"
 started=
 for try in 1 2 3; do # a simulator that has just started may still be busy
@@ -47,9 +67,7 @@ head -40 "$out/err.txt"
 sim spawn "$phone" launchctl list | grep $app || fail "The app isn't running anymore"
 sim terminate "$phone" $app
 
-cd "$here/walkthrough" || exit 1
-xcodegen generate --quiet || exit 1
-# Once a minute, record what the app and the computer are doing. Twice, the app stood still for 13 minutes, and then went on.
+# Once a minute, record what the app and the computer are doing.
 record() { # the walkthrough's number, and the minute
     f="$out/recorded/$1-$(printf %02d "$2").txt"
     { date; top -l 2 -n 8 -o cpu -stats pid,command,cpu,time | tail -20; } > "$f" 2>&1
@@ -62,13 +80,16 @@ record() { # the walkthrough's number, and the minute
 mkdir -p "$out/recorded"
 walkthrough() { # its number
     step "Walkthrough $1"
-    TEST_RUNNER_OUT="$out" limit 1500 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
+    TEST_RUNNER_OUT="$out" limit 1500 xcodebuild test-without-building -project Walkthrough.xcodeproj -scheme Walkthrough \
+        -derivedDataPath "$here/walkthrough/build" \
         -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough-$1.txt" 2>&1 &
     test=$!
     seconds=0
     while kill -0 $test 2>/dev/null; do
         sleep 5
         seconds=$((seconds + 5))
+        crash=$(ls "$HOME"/Library/Logs/DiagnosticReports/passwordmanager* "$HOME"/Library/Logs/DiagnosticReports/autofill* 2>/dev/null | head -1)
+        [ -n "$crash" ] && { step "Crashed: $crash"; sleep 5; kill $test; break; } # XCTest would wait for it until the end
         [ $((seconds % 60)) = 0 ] && record "$1" $((seconds / 60))
     done
     wait $test
@@ -76,19 +97,33 @@ walkthrough() { # its number
     grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
     step "Finished with $result"
 }
-# Written as it happens, because looking it up afterwards can take longer than there is time for.
-xcrun simctl spawn "$phone" log stream --level debug --style compact --predicate \
-    '(process == "passwordmanager" AND sender == "passwordmanager") OR (subsystem == "com.apple.LocalAuthentication" AND process IN {"passwordmanager", "coreauthd"})' \
-    > "$out/live.txt" 2>&1 &
-logger=$!
+# Written as it happens, because looking it up afterwards can take longer than there is time for. Not at debug level:
+# that alone keeps a processor busy.
+start_log() {
+    xcrun simctl spawn "$phone" log stream --style compact --predicate \
+        '(process IN {"passwordmanager", "autofill"} AND sender IN {"passwordmanager", "autofill"}) OR (subsystem == "com.apple.LocalAuthentication" AND process == "coreauthd")' \
+        >> "$out/live.txt" 2>&1 &
+    logger=$!
+}
 trap 'kill $logger 2>/dev/null' EXIT
+start_log
+crash=
 walkthrough 1
+# Only the simulator's own failures get a second try, never a crash of the app's.
+if [ -n "$crash" ]; then
+    cp "$crash" "$out"
+    grep -q SimMetalHost "$crash" || fail "The app crashed"
+    rm "$crash"
+    result=142
+fi
 if [ $result = 142 ] || { [ $result != 0 ] && grep -qE "main thread busy|Timed out while" "$out/walkthrough-1.txt"; }; then # too slow, rather than wrong
-    echo "::warning::The iOS app or its simulator froze. See the folder "recorded". Trying once more."
+    echo "::warning::The iOS app or its simulator froze. See the folder 'recorded'. Trying once more."
     mkdir -p "$out/frozen" && mv "$out"/[0-9]*.png "$out"/[0-9]*.txt "$out/frozen"
-    sim terminate "$phone" $app
-    sim uninstall "$phone" $app
-    sim install "$phone" "$bundle" || fail "The app can't be installed again"
+    kill $logger 2>/dev/null
+    sim shutdown "$phone"
+    sim erase "$phone" || fail "The simulator can't be started over"
+    start_phone
+    start_log
     walkthrough 2
 fi
 [ $result = 0 ] || fail "The walkthrough failed with $result"
