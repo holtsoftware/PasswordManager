@@ -16,6 +16,7 @@
 #include <atomic>
 #include <memory>
 
+#import <AuthenticationServices/AuthenticationServices.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
@@ -128,6 +129,11 @@ void setUpStyle()
 }
 
 void setUpAutofill(VaultController*) {} // on iOS, that's a program of its own: app/ios/autofill
+
+std::function<void()> fillSettings()
+{
+    return [] { [ASSettingsHelper openCredentialProviderAppSettingsWithCompletionHandler:nil]; };
+}
 
 // Where the vaults are. Only their folders and nothing that gets locked: iOS ends apps that hold a lock there while
 // they are paused.

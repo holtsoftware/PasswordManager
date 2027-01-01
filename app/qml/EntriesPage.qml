@@ -124,6 +124,14 @@ Kirigami.ScrollablePage {
             }
         },
         Kirigami.Action {
+            objectName: "fillSettings"
+            icon.name: "configure"
+            text: qsTr("Use in other apps…")
+            visible: Vault.fillSettingsSupported
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Vault.openFillSettings()
+        },
+        Kirigami.Action {
             icon.name: "password-copy"
             text: qsTr("Change master password…")
             visible: !Vault.allVaults // it is about one vault

@@ -214,6 +214,7 @@ private:
 
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<DpapiStore>(); }
 void setUpAutofill(VaultController*) {}
+std::function<void()> fillSettings() { return {}; }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<HelloAuth>(); }
 QString systemAuthName() { return QCoreApplication::translate("Platform", "Windows Hello"); }
 void setUpStyle()

@@ -385,6 +385,11 @@ void setUpAutofill(VaultController* vault)
     QJniObject::setStaticField<jboolean>(device, "ready", JNI_TRUE);
 }
 
+std::function<void()> fillSettings()
+{
+    return [] { QJniObject::callStaticMethod<void>(device, "openFillSettings", "(Landroid/app/Activity;)V", context().object()); };
+}
+
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<KeystoreStore>(); }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<BiometricAuth>(); }
 QString systemAuthName() { return QCoreApplication::translate("Platform", "fingerprint or face"); }

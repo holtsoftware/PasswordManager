@@ -331,6 +331,9 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
   - If the vault is locked or has no matching passkey, the browser's own passkeys are used.
   - Not supported: passkey suggestions inside text fields, and pages inside frames.
 - Windows, Android and iOS: use the system passkey provider APIs where the OS version supports them.
+  - Android 14 and newer: done. Only known browsers are believed about which website asks. Any other app
+    must be listed by the website itself, in its `/.well-known/assetlinks.json`.
+  - Windows and iOS: not built yet.
 
 ## Status
 
@@ -342,7 +345,7 @@ Keep cloud sign-in tokens in the operating system's secure storage, not in the v
 | 4. Enpass import | Built. The format hasn't been checked against a real export |
 | 5. Windows | App and installer built by GitHub, and tests run there. Windows Hello, locking and the browser connection haven't been tried on a real PC. The installer isn't signed |
 | 6. OneDrive | Built. Tested only against a fake server. Needs a Microsoft client ID |
-| 7. Android | Built. Creating, unlocking and locking a vault, fingerprint unlock, autofill in another app, and opening and changing an existing vault in a folder on the phone, are tested in an emulator. Real phones, browsers and folders of sync apps such as Nextcloud not tried. No system passkeys or signed release yet |
+| 7. Android | Built. Creating, unlocking and locking a vault, fingerprint unlock, autofill in another app, and opening and changing an existing vault in a folder on the phone, are tested in an emulator. So are creating a passkey and signing in with it on Android 14, from an app that plays a browser, and refusing an app that the website doesn't list. Not tried: real phones, browsers and websites, apps that a website does list, and folders of sync apps such as Nextcloud. No signed release yet |
 | 8. Passkeys and extension | Built for Linux, tested in Edge on a local page. Not tried in Firefox or on real sites |
 | 9. iOS | Started: the core library passes its tests in an iPhone simulator. In a simulator, the app creates, locks and reopens a vault, and Face ID unlocks it while a wrong face does not. Autofill unlocks with Face ID, finds a login by searching, and fills it in another app. Not tried: a real iPhone, where autofill gets less memory than in a simulator, unlocking autofill with the master password, and Safari. Autofill has no passkeys, 2FA codes, suggestions above the keyboard or vaults on OneDrive yet |
 

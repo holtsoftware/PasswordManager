@@ -1,6 +1,7 @@
 package io.github.holtsoftware.passwordmanager;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -9,11 +10,13 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
+import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
@@ -184,6 +187,28 @@ public final class Device {
             activity.getApplicationContext().registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) { screenOff(); }
             }, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        });
+    }
+
+    /** The settings page where the user picks the app that fills in logins. Since Android 14, it is also about passkeys. */
+    static void openFillSettings(Activity activity) {
+        activity.runOnUiThread(() -> {
+            Uri us = Uri.parse("package:" + activity.getPackageName());
+            Intent[] pages = {
+                Build.VERSION.SDK_INT >= 34 ? new Intent(Settings.ACTION_CREDENTIAL_PROVIDER, us) : null,
+                new Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, us),
+                new Intent(Settings.ACTION_SETTINGS),
+            };
+            for (Intent page : pages) {
+                if (page == null)
+                    continue;
+                try {
+                    activity.startActivity(page);
+                    return;
+                } catch (ActivityNotFoundException | SecurityException e) {
+                    // this phone doesn't have that page
+                }
+            }
         });
     }
 

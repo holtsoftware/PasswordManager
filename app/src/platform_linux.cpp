@@ -104,6 +104,7 @@ private:
 
 std::unique_ptr<SecretStore> createSecretStore() { return std::make_unique<KeychainStore>(); }
 void setUpAutofill(VaultController*) {}
+std::function<void()> fillSettings() { return {}; }
 std::unique_ptr<SystemAuth> createSystemAuth() { return std::make_unique<PolkitAuth>(); }
 QString systemAuthName() { return QCoreApplication::translate("Platform", "fingerprint"); }
 void setUpStyle()

@@ -46,6 +46,7 @@ class VaultController : public QObject {
     Q_PROPERTY(bool oneDriveSupported READ oneDriveSupported CONSTANT)
     Q_PROPERTY(bool oneDriveReady READ oneDriveReady NOTIFY oneDriveChanged) // signed in
     Q_PROPERTY(bool oneDriveSignInNeeded READ oneDriveSignInNeeded NOTIFY oneDriveChanged) // for the current vault
+    Q_PROPERTY(bool fillSettingsSupported READ fillSettingsSupported CONSTANT)
     Q_PROPERTY(bool systemUnlockSupported READ systemUnlockSupported NOTIFY systemUnlockChanged)
     Q_PROPERTY(bool systemUnlockAfterRestart READ systemUnlockAfterRestart NOTIFY systemUnlockChanged)
     Q_PROPERTY(QString systemUnlockName READ systemUnlockName NOTIFY systemUnlockChanged)
@@ -83,6 +84,8 @@ public:
     bool oneDriveSupported() const;
     bool oneDriveReady() const { return oneDriveReady_; }
     bool oneDriveSignInNeeded() const { return usesOneDrive() && oneDrive_->signInNeeded(); }
+    bool fillSettingsSupported() const { return bool(fillSettings_); }
+    void setFillSettings(std::function<void()> open) { fillSettings_ = std::move(open); } // for tests
     bool systemUnlockSupported() const { return auth_->available(); }
     bool systemUnlockAfterRestart() const { return auth_->canSign(); }
     static QString systemUnlockName() { return systemAuthName(); }
@@ -114,6 +117,7 @@ public:
     Q_INVOKABLE void addExistingVault(const QUrl& folder, const QString& password, const QString& secretKey);
     Q_INVOKABLE void unlock(const QString& password);
     Q_INVOKABLE void unlockWithSystem();
+    Q_INVOKABLE void openFillSettings() { if (fillSettings_) fillSettings_(); } // the system's page to let this app fill in logins
     Q_INVOKABLE void lock();
     Q_INVOKABLE void sync();
     Q_INVOKABLE void showRecoveryKey(const QString& password);
@@ -253,6 +257,7 @@ private:
     static inline VaultController* instance_ = nullptr;
     std::unique_ptr<SecretStore> store_;
     std::unique_ptr<SystemAuth> auth_;
+    std::function<void()> fillSettings_ = fillSettings();
     std::shared_ptr<OneDrive> oneDrive_;
     bool oneDriveReady_ = false;
     std::shared_ptr<pm_vault> vault_; // the one that is unlocked with a password or fingerprint, usually the main vault

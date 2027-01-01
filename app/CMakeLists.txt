@@ -52,8 +52,8 @@ elseif(IOS)
     enable_language(OBJCXX)
     target_sources(pmapp PRIVATE src/keychain_ios.h src/keychain_ios.mm src/platform_ios.mm)
     set_source_files_properties(src/keychain_ios.mm src/platform_ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-    target_link_libraries(pmapp PRIVATE KF6::BreezeIcons "-framework LocalAuthentication" "-framework Security"
-        "-framework UIKit" "-framework UniformTypeIdentifiers")
+    target_link_libraries(pmapp PRIVATE KF6::BreezeIcons "-framework AuthenticationServices"
+        "-framework LocalAuthentication" "-framework Security" "-framework UIKit" "-framework UniformTypeIdentifiers")
 elseif(ANDROID)
     target_sources(pmapp PRIVATE src/platform_android.cpp)
     target_link_libraries(pmapp PRIVATE KF6::BreezeIcons)

@@ -499,6 +499,19 @@ private Q_SLOTS:
         QVERIFY(c->loginValues(id).isEmpty());
     }
 
+    void fillSettingsPage()
+    {
+        auto c = make();
+        c->setFillSettings({});
+        QVERIFY(!c->fillSettingsSupported());
+        c->openFillSettings(); // nothing to open, and no crash
+        int opened = 0;
+        c->setFillSettings([&] { ++opened; });
+        QVERIFY(c->fillSettingsSupported());
+        c->openFillSettings();
+        QCOMPARE(opened, 1);
+    }
+
     void fingerprintAddedLater()
     {
         hasFinger = false;
@@ -1679,6 +1692,13 @@ private Q_SLOTS:
         w->requestActivate();
         c->unlock(password);
         QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        auto* settings = w->findChild<QObject*>(u"fillSettings"_s);
+        QVERIFY(settings);
+        QVERIFY(!settings->property("visible").toBool()); // Linux has no such page
+        int opened = 0;
+        c->setFillSettings([&] { ++opened; });
+        QVERIFY(QMetaObject::invokeMethod(settings, "trigger"));
+        QCOMPARE(opened, 1);
         std::unique_ptr<EntryEditor> e(c->newEntry());
         e->setTitle(u"Typing"_s);
         e->setUsernames({u"before"_s});

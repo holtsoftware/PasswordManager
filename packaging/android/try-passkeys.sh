@@ -66,7 +66,39 @@ finger
 $ui =Close 10 || fail "The app wasn't told apart from a browser"
 wait_for "sneak get error" || fail "The other app didn't hear that it was refused"
 said | grep SNEAKED && fail "An app that the website doesn't know got a passkey"
-adb logcat -d > "$out/passkey-log.txt"
+
+$ui "Sneak register" || fail "The test browser is gone"
+sleep 5
+through sneak-create || fail "Android didn't open our window for the other app's new passkey"
+sleep 12
+shot create-refused
+finger
+$ui =Close 10 || fail "The app wasn't told apart from a browser when it made a passkey"
+wait_for "sneak create error" || fail "The other app didn't hear that its new passkey was refused"
+said | grep SNEAKED && fail "An app that the website doesn't know made a passkey"
 adb shell am force-stop test.passkey
+
+# The app's own way to Android's settings page, and turning it on there as a user would.
+adb shell settings delete secure credential_service
+adb shell settings delete secure credential_service_primary
+adb shell settings delete secure autofill_service
+adb shell am start -W -n $app/org.qtproject.qt.android.bindings.QtActivity
+sleep 5
+if $ui "Unlock with fingerprint" 3; then sleep 3; finger; sleep 5; fi
+$ui "More Actions" 5 || { adb shell input keyevent BACK; sleep 3; $ui "More Actions" 5; }
+sleep 2
+$ui "Use in other apps" 8 || fail "The menu has no way to Android's settings"
+sleep 5
+shot settings
+adb shell dumpsys activity activities | grep -i ResumedActivity | tee /dev/stderr | grep -q com.android.settings || fail "Android's settings didn't open"
+$ui "=Password Manager" 5
+sleep 3
+shot settings-chosen
+for button in =Change =OK "=Turn on" =Continue; do $ui "$button" 2 && break; done
+sleep 3
+shot settings-done
+for name in credential_service credential_service_primary autofill_service; do echo "$name: $(adb shell settings get secure $name)"; done
+
+adb logcat -d > "$out/passkey-log.txt"
 echo "Passkeys work"
 said

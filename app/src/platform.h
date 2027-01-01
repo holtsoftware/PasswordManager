@@ -46,3 +46,5 @@ void setUpStyle(); // call before loading QML
 void watchScreenLock(QObject* context, std::function<void()> locked);
 class VaultController;
 void setUpAutofill(VaultController* vault); // does nothing where the system has no autofill
+// Opens the system's settings page where the user picks the app that fills in logins. Empty where there is none.
+std::function<void()> fillSettings();
