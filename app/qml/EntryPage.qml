@@ -274,7 +274,7 @@ Kirigami.ScrollablePage {
             otpField.text = "";
         }
         onRejected: otpField.text = ""
-        Controls.TextField { id: otpField; Accessible.name: qsTr("Setup key or link"); inputMethodHints: Qt.ImhSensitiveData }
+        Controls.TextField { id: otpField; objectName: "setupKey"; Accessible.name: qsTr("Setup key or link"); inputMethodHints: Qt.ImhSensitiveData }
     }
     Kirigami.Dialog {
         id: historyDialog

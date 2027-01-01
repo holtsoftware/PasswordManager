@@ -273,4 +273,157 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(filled.waitForExistence(timeout: 20), "The login wasn't filled in")
         loginShot("30-done")
     }
+
+    // Windows of the system can belong to any of these.
+    func systemElement(_ labels: [String], in apps: [XCUIApplication]) -> XCUIElement? {
+        for a in apps {
+            for label in labels {
+                let e = a.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@ AND elementType IN %@", label,
+                    [XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.staticText.rawValue] as NSArray)).firstMatch
+                if e.exists { return e }
+            }
+        }
+        return nil
+    }
+    func dump(_ name: String, _ apps: [XCUIApplication]) {
+        shot(name)
+        guard let out = ProcessInfo.processInfo.environment["OUT"] else { return }
+        for (i, a) in apps.enumerated() {
+            try? a.debugDescription.write(toFile: "\(out)/\(name)-\(i).txt", atomically: true, encoding: .utf8)
+        }
+    }
+    // Opens our autofill with Face ID or the password.
+    func unlockAutofill(in host: XCUIApplication, until ready: XCUIElement) {
+        let field = host.secureTextFields["Master password"]
+        for _ in 1...4 where !ready.exists {
+            showFace(matching: true)
+            _ = ready.waitForExistence(timeout: 8)
+        }
+        if !ready.exists && field.exists {
+            field.tap()
+            field.typeText(password + "\n")
+            _ = ready.waitForExistence(timeout: 60)
+        }
+    }
+
+    // With a website on this computer, in Safari. Needs autofill to be turned on, as above.
+    func testThenPasskeys() throws {
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        let apps = [safari, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+                    XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")]
+        safari.launch()
+        sleep(5)
+        safari.open(URL(string: "http://localhost:8123/")!)
+        let register = safari.webViews.buttons["Register"]
+        for _ in 1...5 where !register.exists { // what Safari says when it is new
+            if let tip = systemElement(["Continue", "Not Now", "Close"], in: apps) { tip.tap() }
+            _ = register.waitForExistence(timeout: 10)
+        }
+        dump("40-website", apps)
+        XCTAssertTrue(register.exists, "Safari doesn't show the test website")
+        func result(_ text: String) -> XCUIElement {
+            safari.webViews.staticTexts.matching(NSPredicate(format: "label ==[c] %@", text)).firstMatch
+        }
+        // Through iOS's own windows, until ours is there.
+        func through(_ name: String, _ buttons: [String], until ready: XCUIElement) {
+            let ours = safari.navigationBars["Password Manager"]
+            for step in 1...6 where !ours.exists && !ready.exists {
+                sleep(4)
+                dump("\(name)-\(step)", apps)
+                if ours.exists { break }
+                if let b = systemElement(buttons, in: apps) {
+                    print("iOS's window: tapping '\(b.label)'")
+                    b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                }
+            }
+            sleep(2)
+            unlockAutofill(in: safari, until: ready)
+            dump("\(name)-ours", apps)
+            XCTAssertTrue(ready.exists, "Our window isn't there, or stays locked (\(name))")
+        }
+        register.tap()
+        let fresh = safari.staticTexts["New item"]
+        through("41-register", ["Continue", "Password Manager", "Save Passkey", "Create Passkey"], until: fresh)
+        fresh.tap()
+        XCTAssertTrue(result("passkey registered").waitForExistence(timeout: 30), "The website got no passkey")
+        dump("42-registered", apps)
+
+        safari.webViews.buttons["Use passkey"].tap()
+        let key = safari.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Passkey · eve'")).firstMatch
+        through("43-sign-in", ["Password Manager", "Other Sign In Options", "Other Sign-In Options", "Other Options", "Continue"], until: key)
+        key.tap()
+        XCTAssertTrue(result("passkey works").waitForExistence(timeout: 30), "The website didn't accept the passkey")
+        dump("44-signed-in", apps)
+
+        // The app has to get it from autofill's own copy.
+        unlockApp()
+        let item = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] 'localhost'")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 60), "The app doesn't have the new passkey")
+        shot("45-in-the-app")
+    }
+
+    func unlockApp() {
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(element("Unlock").waitForExistence(timeout: 60))
+        if element("Unlock with Face ID").waitForExistence(timeout: 10) {
+            tap("Unlock with Face ID")
+            sleep(5)
+            showFace(matching: true, until: element("Add"))
+        } else {
+            if !app.keyboards.firstMatch.exists { tapPasswordField(0) }
+            type(password)
+            pressReturn()
+        }
+        XCTAssertTrue(element("Add").waitForExistence(timeout: 60))
+    }
+
+    func testThenTwoFactor() throws {
+        unlockApp()
+        tap("Add")
+        sleep(3)
+        tapField("title")
+        type("yak")
+        pressReturn()
+        tap("Add field")
+        sleep(1)
+        shot("50-kinds")
+        tap("2FA code…")
+        sleep(2)
+        tapField("setupKey")
+        type("jbswydpehpkpxp") // only letters
+        shot("51-key")
+        tap("OK")
+        sleep(2)
+        tap("Save")
+        sleep(5)
+        shot("52-saved")
+
+        let login = XCUIApplication(bundleIdentifier: "test.login")
+        let apps = [login, XCUIApplication(bundleIdentifier: "com.apple.springboard")]
+        login.terminate()
+        login.launch()
+        login.textFields["Code"].tap()
+        sleep(5)
+        dump("53-offer", apps)
+        let search = login.searchFields.firstMatch
+        for step in 1...4 where !login.navigationBars["Password Manager"].exists {
+            if let b = systemElement(["Password Manager", "AutoFill Code from Password Manager", "Passwords", "AutoFill Password", "Verification Codes"], in: apps) {
+                print("iOS's window: tapping '\(b.label)'")
+                b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            sleep(5)
+            dump("54-codes-\(step)", apps)
+        }
+        unlockAutofill(in: login, until: search)
+        XCTAssertTrue(search.exists, "Autofill for codes isn't there, or stays locked")
+        search.tap()
+        sleep(2)
+        search.typeText("yak")
+        sleep(3)
+        dump("55-found", apps)
+        login.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
+        XCTAssertTrue(login.staticTexts["code length=6"].waitForExistence(timeout: 20), "The code wasn't filled in")
+        dump("56-done", apps)
+    }
 }

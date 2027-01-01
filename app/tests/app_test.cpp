@@ -817,6 +817,103 @@ private Q_SLOTS:
         idle(*c);
     }
 
+    // Passkeys through autofill on an iPhone, which has to get new ones to the app.
+    void passkeysFromAnotherProgram()
+    {
+        auto c = make();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->sync();
+        idle(*c);
+        const QTemporaryDir dir;
+        FillVaults f(VaultController::fillList(), VaultController::vaultsFolder(), dir.path());
+        const QByteArray secretKey = wallet.value(f.secretKeyName()), hash(32, 'h');
+        const FillVaults::PasskeyAsk create{u"heron.example"_s, hash, {}, "user-1", u"eve"_s};
+        FillVaults::PasskeyAsk get{u"heron.example"_s, hash, {}, {}, {}};
+        FillVaults::PasskeyAnswer made, other;
+        QVERIFY(f.createPasskey(create, {}, made) != PM_OK); // locked
+        QVERIFY(f.findPasskeys(get).isEmpty());
+        QCOMPARE(f.unlock(password, secretKey), PM_OK);
+        QVERIFY(f.findPasskeys(get).isEmpty());
+
+        QCOMPARE(f.createPasskey(create, {}, made), PM_OK);
+        QVERIFY(!made.credentialId.isEmpty() && !made.attestation.isEmpty() && !made.authenticatorData.isEmpty());
+        const auto found = f.findPasskeys(get);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found[0].username, u"eve"_s);
+        const auto login = f.signIn(get, found[0].ref);
+        QVERIFY(login);
+        QVERIFY(login->credentialId == made.credentialId && login->userId == "user-1" && !login->signature.isEmpty());
+        QVERIFY(login->authenticatorData.startsWith(QCryptographicHash::hash("heron.example", QCryptographicHash::Sha256)));
+        QCOMPARE(login->authenticatorData[32] & 5, 5); // present, and verified
+
+        // Only what was asked for, and never for another site.
+        get.credentials = {"another"};
+        QVERIFY(f.findPasskeys(get).isEmpty() && !f.signIn(get, found[0].ref));
+        get.credentials = {"another", made.credentialId};
+        QVERIFY(f.signIn(get, found[0].ref));
+        for (const QString& site : {u"example"_s, u"evil.example"_s, u"login.heron.example"_s, QString(), u"heron.example/"_s}) {
+            const FillVaults::PasskeyAsk wrong{site, hash, {}, {}, {}};
+            QVERIFY(f.findPasskeys(wrong).isEmpty() && !f.signIn(wrong, found[0].ref));
+        }
+        get.credentials.clear();
+        get.clientDataHash = "short";
+        QVERIFY(f.findPasskeys(get).isEmpty() && !f.signIn(get, found[0].ref));
+        QVERIFY(!f.signIn({u"heron.example"_s, hash, {}, {}, {}}, u"nonsense"_s));
+
+        auto again = create;
+        again.credentials = {made.credentialId};
+        QCOMPARE(f.createPasskey(again, {}, other), PM_ERR_CONFLICT);
+        again = create;
+        again.clientDataHash.clear();
+        QCOMPARE(f.createPasskey(again, {}, other), PM_ERR_INVALID_ARG);
+        QCOMPARE(f.createPasskey(create, u"nonsense"_s, other), PM_ERR_NOT_FOUND);
+
+        // The app has it after its next sync, and can use it.
+        c->sync();
+        idle(*c);
+        const PasskeyCaller browser{u"https://heron.example"_s};
+        const QByteArray ask = R"({"rpId":"heron.example","challenge":"AAEC","allowCredentials":[]})";
+        const auto q = askPasskey(c.get(), false, ask, browser);
+        QCOMPARE(q.problem, PasskeyQuestion::None);
+        QCOMPARE(q.entries.size(), 1);
+        const QString entry = q.entries[0].toMap()[u"entry"_s].toString();
+        const auto answer = QJsonDocument::fromJson(answerPasskey(c.get(), false, ask, browser, entry, true)).object();
+        QCOMPARE(answer[u"id"_s].toString().toLatin1(), made.credentialId.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+
+        // In a login that is there already.
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"Stork"_s);
+        e->setUrls({u"https://stork.example"_s});
+        QVERIFY(e->save());
+        c->sync();
+        idle(*c);
+        QCOMPARE(f.unlock(password, secretKey), PM_OK);
+        const auto stork = f.find(u"https://stork.example"_s);
+        QCOMPARE(stork.size(), 1);
+        QCOMPARE(f.createPasskey({u"stork.example"_s, hash, {}, "user-2", u"eve"_s}, stork[0].ref, other), PM_OK);
+        QCOMPARE(f.findPasskeys({u"stork.example"_s, hash, {}, {}, {}}).value(0).ref, stork[0].ref);
+
+        // Not handed out if it can't be stored where the app finds it.
+        const QString folder = VaultController::vaultsFolder(), away = folder + u"-away"_s;
+        QVERIFY(QDir().rename(folder, away));
+        QFile inTheWay(folder);
+        QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+        inTheWay.close();
+        FillVaults::PasskeyAnswer lost;
+        const pm_status status = f.createPasskey({u"crane.example"_s, hash, {}, "user-3", u"eve"_s}, {}, lost);
+        QVERIFY(inTheWay.remove() && QDir().rename(away, folder)); // before anything can fail, for the other tests
+        QVERIFY(status != PM_OK);
+        QVERIFY(lost.credentialId.isEmpty());
+        f.lock();
+        QVERIFY(f.findPasskeys({u"stork.example"_s, hash, {}, {}, {}}).isEmpty());
+
+        for (const auto& l : c->searchLogins(u"example"_s) + c->searchLogins(u"stork"_s))
+            c->trashEntry(l.toMap()[u"entry"_s].toString());
+        c->emptyTrash();
+        idle(*c);
+    }
+
     void passwordAndSecretKey()
     {
         auto c = make();

@@ -1,4 +1,4 @@
-// Fills in logins in Safari and other apps. iOS starts this as a program of its own, with little memory, so it has no
+// Fills in logins, passkeys and 2FA codes in Safari and other apps, and saves new passkeys. iOS starts this as a program of its own, with little memory, so it has no
 // Qt Quick and only the plainest of pages.
 #include "fillvaults.h"
 #include "keychain_ios.h"
@@ -15,12 +15,23 @@ using namespace Qt::StringLiterals;
 @interface AutofillController : ASCredentialProviderViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate, UITextFieldDelegate>
 @end
 
+namespace {
+
+enum class Wanted { Login, Code, NewPasskey }; // with Login, a passkey may be wanted too
+
+QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QByteArray(); }
+
+}
+
 @implementation AutofillController {
+    Wanted _wanted;
+    FillVaults::PasskeyAsk _ask; // without a site if no passkey is wanted
     std::shared_ptr<FillVaults> _vaults; // only used on _work
     dispatch_queue_t _work;
     QString _url;
     QByteArray _sealed;
     QList<FillVaults::Login> _logins;
+    int _passkeys; // how many of them, at the start, are there for their passkey
     bool _unlocked, _busy, _asked;
     UILabel* _message;
     UITextField* _password;
@@ -102,12 +113,49 @@ using namespace Qt::StringLiterals;
     }
 }
 
+- (void)prepareCredentialListForServiceIdentifiers:(NSArray<ASCredentialServiceIdentifier*>*)identifiers
+                                 requestParameters:(ASPasskeyCredentialRequestParameters*)parameters
+{
+    [self prepareCredentialListForServiceIdentifiers:identifiers];
+    _ask.site = QString::fromNSString(parameters.relyingPartyIdentifier);
+    _ask.clientDataHash = toQt(parameters.clientDataHash);
+    for (NSData* credential in parameters.allowedCredentials)
+        _ask.credentials << toQt(credential);
+}
+
+- (void)prepareOneTimeCodeCredentialListForServiceIdentifiers:(NSArray<ASCredentialServiceIdentifier*>*)identifiers API_AVAILABLE(ios(18.0))
+{
+    [self prepareCredentialListForServiceIdentifiers:identifiers];
+    _wanted = Wanted::Code;
+}
+
+- (void)prepareInterfaceForPasskeyRegistration:(id<ASCredentialRequest>)registration
+{
+    _wanted = Wanted::NewPasskey;
+    if (![registration isKindOfClass:ASPasskeyCredentialRequest.class])
+        return;
+    ASPasskeyCredentialRequest* const request = (ASPasskeyCredentialRequest*)registration;
+    ASPasskeyCredentialIdentity* const who = (ASPasskeyCredentialIdentity*)request.credentialIdentity;
+    if (![request.supportedAlgorithms containsObject:@(ASCOSEAlgorithmIdentifierES256)])
+        return; // without a site, it is refused later
+    _ask.site = QString::fromNSString(who.relyingPartyIdentifier);
+    _ask.clientDataHash = toQt(request.clientDataHash);
+    _ask.userId = toQt(who.userHandle);
+    _ask.userName = QString::fromNSString(who.userName);
+    _url = u"https://"_s + _ask.site;
+    if (@available(iOS 18.0, *))
+        for (ASAuthorizationPlatformPublicKeyCredentialDescriptor* excluded in request.excludedCredentials)
+            _ask.credentials << toQt(excluded.credentialID);
+}
+
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
     if (_asked)
         return;
     _asked = true;
+    if (_wanted == Wanted::NewPasskey && _ask.site.isEmpty())
+        return [self failWith:ASExtensionErrorCodeFailed];
     [self work:^(FillVaults* vaults) {
         const QByteArray sealed = vaults->isEmpty() ? QByteArray() : keychain::read(vaults->sealedKeyName());
         const auto key = SealedKey::fromBytes(sealed);
@@ -193,7 +241,8 @@ using namespace Qt::StringLiterals;
         self->_unlocked = true;
         [self.view endEditing:YES];
         self->_lockedPage.hidden = YES;
-        self->_search.hidden = self->_table.hidden = NO;
+        self->_table.hidden = NO;
+        self->_search.hidden = self->_wanted == Wanted::NewPasskey;
         [self showLogins:@""];
     });
 }
@@ -201,9 +250,13 @@ using namespace Qt::StringLiterals;
 - (void)showLogins:(NSString*)wanted
 {
     const QString text = QString::fromNSString(wanted).trimmed(), url = _url;
+    const auto ask = _ask;
+    const bool passkeys = _wanted == Wanted::Login && !_ask.site.isEmpty() && text.isEmpty();
     [self work:^(FillVaults* vaults) {
-        const auto found = text.isEmpty() ? vaults->find(url) : vaults->search(text);
+        const auto keys = passkeys ? vaults->findPasskeys(ask) : QList<FillVaults::Login>();
+        const auto found = keys + (text.isEmpty() ? vaults->find(url) : vaults->search(text));
         dispatch_async(dispatch_get_main_queue(), ^{
+            self->_passkeys = static_cast<int>(keys.size());
             self->_logins = found;
             [self->_table reloadData];
         });
@@ -217,7 +270,9 @@ using namespace Qt::StringLiterals;
     return NO;
 }
 
-- (NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _logins.size(); }
+- (NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _logins.size() + [self firstLogin]; }
+// For a new passkey, the first row is for a new item.
+- (NSInteger)firstLogin { return _wanted == Wanted::NewPasskey ? 1 : 0; }
 // In a view of our own, because iOS cuts off a plain title after one line.
 - (UIView*)tableView:(UITableView*)table viewForHeaderInSection:(NSInteger)section
 {
@@ -249,28 +304,41 @@ using namespace Qt::StringLiterals;
 {
     if (_search.text.length > 0)
         return nil;
+    if (_wanted == Wanted::NewPasskey)
+        return (u"Where should the passkey for "_s + _ask.site + (_ask.userName.isEmpty() ? QString() : u" ("_s + _ask.userName + u')') + u" be saved?"_s).toNSString();
     if (_url.isEmpty())
-        return @"Search for the login to fill in. Only continue if you trust this app.";
+        return _wanted == Wanted::Code ? @"Search for the login that has the code. Only continue if you trust this app." : @"Search for the login to fill in. Only continue if you trust this app.";
     return _logins.isEmpty() ? @"There is no login for this website. Search for another one only if you trust it." : @"For this website";
 }
 - (UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)path
 {
     UITableViewCell* cell = [table dequeueReusableCellWithIdentifier:@"login"]
         ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"login"];
-    if (path.row < _logins.size()) {
-        const auto& login = _logins[path.row];
+    const NSInteger row = path.row - [self firstLogin];
+    if (row < 0) {
+        cell.textLabel.text = @"New item";
+        cell.detailTextLabel.text = nil;
+    } else if (row < _logins.size()) {
+        const auto& login = _logins[row];
         cell.textLabel.text = login.title.toNSString();
-        cell.detailTextLabel.text = (login.username + (login.username.isEmpty() ? u""_s : u" · "_s) + login.vaultName).toNSString();
+        cell.detailTextLabel.text = ((row < _passkeys ? u"Passkey · "_s : QString()) + login.username + (login.username.isEmpty() ? u""_s : u" · "_s) + login.vaultName).toNSString();
     }
     return cell;
 }
 - (void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)path
 {
     [table deselectRowAtIndexPath:path animated:YES];
-    if (_busy || path.row >= _logins.size())
+    const NSInteger row = path.row - [self firstLogin];
+    if (_busy || row >= _logins.size())
         return;
     _busy = true;
-    const QString ref = _logins[path.row].ref;
+    const QString ref = row < 0 ? QString() : _logins[row].ref;
+    if (_wanted == Wanted::NewPasskey)
+        return [self createPasskeyIn:ref];
+    if (_wanted == Wanted::Code)
+        return [self fillCodeFrom:ref];
+    if (row < _passkeys)
+        return [self signInWith:ref];
     [self work:^(FillVaults* vaults) {
         const auto values = vaults->values(ref);
         ASPasswordCredential* credential = values ? [ASPasswordCredential credentialWithUser:values->username.toNSString()
@@ -285,10 +353,88 @@ using namespace Qt::StringLiterals;
     }];
 }
 
-- (void)cancel
+- (void)signInWith:(const QString&)chosen
+{
+    const QString ref = chosen;
+    const auto ask = _ask;
+    [self work:^(FillVaults* vaults) {
+        const auto answer = vaults->signIn(ask, ref);
+        ASPasskeyAssertionCredential* credential = answer ? [ASPasskeyAssertionCredential credentialWithUserHandle:answer->userId.toNSData()
+            relyingParty:ask.site.toNSString() signature:answer->signature.toNSData() clientDataHash:ask.clientDataHash.toNSData()
+            authenticatorData:answer->authenticatorData.toNSData() credentialID:answer->credentialId.toNSData()] : nil;
+        if (credential)
+            vaults->lock();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busy = false;
+            if (credential)
+                [self.extensionContext completeAssertionRequestWithSelectedPasskeyCredential:credential completionHandler:nil];
+            else
+                [self say:@"This passkey can't be used."];
+        });
+    }];
+}
+
+- (void)createPasskeyIn:(const QString&)chosen
+{
+    const QString ref = chosen;
+    const auto ask = _ask;
+    [self work:^(FillVaults* vaults) {
+        FillVaults::PasskeyAnswer answer;
+        const pm_status status = vaults->createPasskey(ask, ref, answer);
+        ASPasskeyRegistrationCredential* credential = status == PM_OK ? [ASPasskeyRegistrationCredential credentialWithRelyingParty:ask.site.toNSString()
+            clientDataHash:ask.clientDataHash.toNSData() credentialID:answer.credentialId.toNSData() attestationObject:answer.attestation.toNSData()] : nil;
+        if (credential)
+            vaults->lock();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busy = false;
+            if (credential) {
+                [self.extensionContext completeRegistrationRequestWithSelectedPasskeyCredential:credential completionHandler:nil];
+            } else if (status == PM_ERR_CONFLICT) {
+                if (@available(iOS 18.0, *))
+                    [self failWith:ASExtensionErrorCodeMatchedExcludedCredential]; // the website then says that there is one
+                else
+                    [self say:@"The vault already has a passkey for this account."];
+            } else {
+                [self say:@"The passkey couldn't be saved."];
+            }
+        });
+    }];
+}
+
+- (void)fillCodeFrom:(const QString&)chosen
+{
+    const QString ref = chosen;
+    [self work:^(FillVaults* vaults) {
+        const auto values = vaults->values(ref);
+        NSString* const code = values && !values->otp.isEmpty() ? values->otp.toNSString() : nil;
+        if (code)
+            vaults->lock();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busy = false;
+            if (!code)
+                return [self say:@"This login has no 2FA code."];
+            if (@available(iOS 18.0, *))
+                [self.extensionContext completeOneTimeCodeRequestWithSelectedCredential:[ASOneTimeCodeCredential credentialWithCode:code] completionHandler:nil];
+        });
+    }];
+}
+
+- (void)say:(NSString*)text
+{
+    UIAlertController* const alert = [UIAlertController alertControllerWithTitle:text message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)failWith:(ASExtensionErrorCode)code
 {
     [self work:^(FillVaults* vaults) { vaults->lock(); }];
-    [self.extensionContext cancelRequestWithError:[NSError errorWithDomain:ASExtensionErrorDomain code:ASExtensionErrorCodeUserCanceled userInfo:nil]];
+    [self.extensionContext cancelRequestWithError:[NSError errorWithDomain:ASExtensionErrorDomain code:code userInfo:nil]];
+}
+
+- (void)cancel
+{
+    [self failWith:ASExtensionErrorCodeUserCanceled];
 }
 
 // Leaving it locks it, whichever way that happens.

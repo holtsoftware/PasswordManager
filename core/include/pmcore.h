@@ -293,7 +293,7 @@ typedef struct {
        signing key, to get logins. Apps are refused without it, or any app could use any website's passkeys. */
     bool app_verified;
     /* If a trusted browser makes its own client data, the SHA-256 hash of that. It is signed instead of ours, and
-       PM_PASSKEY_CLIENT_DATA_JSON is then empty. Only for websites. Usually empty. */
+       PM_PASSKEY_CLIENT_DATA_JSON is then empty, and the challenge isn't needed. Only for websites. Usually empty. */
     pm_bytes client_data_hash;
     const pm_bytes* credential_ids; /* allowed when signing in, excluded when creating. Can be empty. */
     size_t credential_id_count;

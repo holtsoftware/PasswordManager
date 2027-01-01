@@ -288,7 +288,7 @@ std::string check_request(const pm_passkey_request* r)
     need(r && r->struct_size >= sizeof(pm_passkey_request) && (r->credential_ids || r->credential_id_count == 0));
     std::string rp = text(r->rp_id);
     const std::string origin = text(r->origin);
-    need(rp_id_allowed(origin, rp, r->app_verified) && r->challenge.len > 0);
+    need(rp_id_allowed(origin, rp, r->app_verified) && (r->challenge.len > 0 || r->client_data_hash.len > 0));
     need(r->client_data_hash.len == 0 || (r->client_data_hash.len == 32 && !is_app_origin(origin)));
     return rp;
 }

@@ -80,7 +80,7 @@ record() { # the walkthrough's number, and the minute
 mkdir -p "$out/recorded"
 walkthrough() { # its number
     step "Walkthrough $1"
-    TEST_RUNNER_OUT="$out" limit 1500 xcodebuild test-without-building -project Walkthrough.xcodeproj -scheme Walkthrough \
+    TEST_RUNNER_OUT="$out" limit 2400 xcodebuild test-without-building -project Walkthrough.xcodeproj -scheme Walkthrough \
         -derivedDataPath "$here/walkthrough/build" \
         -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough-$1.txt" 2>&1 &
     test=$!
@@ -94,7 +94,7 @@ walkthrough() { # its number
     done
     wait $test
     result=$?
-    grep -E "error:|Keys on the screen|Turning on autofill|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
+    grep -E "error:|Keys on the screen|Turning on autofill|iOS's window|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
     step "Finished with $result"
 }
 # Written as it happens, because looking it up afterwards can take longer than there is time for. Not at debug level:
@@ -105,7 +105,9 @@ start_log() {
         >> "$out/live.txt" 2>&1 &
     logger=$!
 }
-trap 'kill $logger 2>/dev/null' EXIT
+python3 -m http.server 8123 --bind 127.0.0.1 --directory "$here/website" > "$out/website.txt" 2>&1 & # for the passkeys
+website=$!
+trap 'kill $logger $website 2>/dev/null' EXIT
 start_log
 crash=
 walkthrough 1

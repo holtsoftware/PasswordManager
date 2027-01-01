@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <vector>
 
 using namespace Qt::StringLiterals;
 using namespace pmx;
@@ -185,4 +186,99 @@ std::optional<FillVaults::Values> FillVaults::values(const QString& ref) const
         }
     }
     return v;
+}
+
+namespace {
+
+// A pm_passkey_request, and everything it points to.
+struct Request {
+    explicit Request(const FillVaults::PasskeyAsk& ask)
+        : origin((ask.site == u"localhost" ? u"http://"_s : u"https://"_s) + ask.site), site(ask.site), userName(ask.userName)
+    {
+        const auto bytes = [](const QByteArray& b) { return pm_bytes{reinterpret_cast<const uint8_t*>(b.constData()), static_cast<size_t>(b.size())}; };
+        for (const QByteArray& id : ask.credentials)
+            ids.push_back(bytes(id));
+        r.struct_size = sizeof r;
+        r.origin = origin;
+        r.rp_id = site;
+        r.user_verified = true;
+        r.client_data_hash = bytes(ask.clientDataHash);
+        r.credential_ids = ids.data();
+        r.credential_id_count = ids.size();
+        r.rp_name = site;
+        r.user_id = bytes(ask.userId);
+        r.user_name = userName;
+        r.user_display_name = userName;
+    }
+    Request(const Request&) = delete;
+    Request& operator=(const Request&) = delete;
+
+    Text origin, site, userName;
+    std::vector<pm_bytes> ids;
+    pm_passkey_request r{};
+};
+using Answer = std::unique_ptr<pm_passkey_answer, Deleter<pm_passkey_answer_free>>;
+
+FillVaults::PasskeyAnswer toAnswer(const pm_passkey_answer* a)
+{
+    const auto part = [a](pm_passkey_part p) {
+        const pm_bytes b = pm_passkey_answer_part(a, p);
+        return QByteArray(reinterpret_cast<const char*>(b.data), static_cast<qsizetype>(b.len));
+    };
+    return {part(PM_PASSKEY_CREDENTIAL_ID), part(PM_PASSKEY_AUTHENTICATOR_DATA), part(PM_PASSKEY_USER_ID), part(PM_PASSKEY_SIGNATURE),
+            part(PM_PASSKEY_ATTESTATION_OBJECT)};
+}
+
+}
+
+QList<FillVaults::Login> FillVaults::findPasskeys(const PasskeyAsk& ask) const
+{
+    if (ask.clientDataHash.size() != 32)
+        return {};
+    const Request request(ask);
+    QList<std::pair<int, Login>> found;
+    for (const Known& k : vaults_) {
+        List list;
+        if (k.vault && pm_passkey_find(k.vault.get(), &request.r, out(list)) == PM_OK)
+            addAll(found, k.data, k.name, list.get());
+    }
+    QList<Login> logins;
+    for (const auto& f : std::as_const(found))
+        logins << f.second;
+    return logins;
+}
+
+std::optional<FillVaults::PasskeyAnswer> FillVaults::signIn(const PasskeyAsk& ask, const QString& ref) const
+{
+    const auto [data, id] = fromRef(ref);
+    const auto it = std::ranges::find(vaults_, data, &Known::data);
+    if (it == vaults_.end() || !it->vault || ask.clientDataHash.size() != 32)
+        return {};
+    const Request request(ask);
+    Answer answer;
+    if (pm_passkey_get(it->vault.get(), &request.r, &id, out(answer)) != PM_OK)
+        return {};
+    return toAnswer(answer.get());
+}
+
+pm_status FillVaults::createPasskey(const PasskeyAsk& ask, const QString& ref, PasskeyAnswer& result)
+{
+    const auto [data, id] = fromRef(ref);
+    const auto it = ref.isEmpty() ? vaults_.begin() : std::ranges::find(vaults_, data, &Known::data);
+    if (it == vaults_.end() || !it->vault)
+        return PM_ERR_NOT_FOUND;
+    if (ask.clientDataHash.size() != 32)
+        return PM_ERR_INVALID_ARG;
+    const Request request(ask);
+    // In any of the vaults, as the website would then have two for the same user.
+    if (!ask.credentials.isEmpty())
+        if (!findPasskeys(ask).isEmpty())
+            return PM_ERR_CONFLICT;
+    Answer answer;
+    pm_status status = pm_passkey_create(it->vault.get(), &request.r, ref.isEmpty() ? nullptr : &id, out(answer));
+    if (status == PM_OK)
+        status = refresh(*it);
+    if (status == PM_OK)
+        result = toAnswer(answer.get());
+    return status;
 }
