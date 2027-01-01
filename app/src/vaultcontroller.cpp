@@ -1099,6 +1099,81 @@ QVariantMap VaultController::loginValues(const QString& id)
     return answer;
 }
 
+static QString loginTitle(const QString& origin, const QString& name)
+{
+    QString title = origin.isEmpty() ? name.trimmed() : QUrl(origin).host();
+    if (!origin.isEmpty() && title.startsWith(u"www."_s))
+        title.remove(0, 4);
+    return title;
+}
+
+QVariantMap VaultController::compareLogin(const QString& origin, const QString& name, const QString& username, const QString& password)
+{
+    const QString title = loginTitle(origin, name);
+    if (status_ != Unlocked || password.isEmpty() || title.isEmpty())
+        return {};
+    QVariantList found;
+    if (!origin.isEmpty()) {
+        const auto logins = loginsFor(origin);
+        if (!logins)
+            return {};
+        found = *logins;
+    } else {
+        for (const auto& f : searchLogins(title))
+            if (f.toMap().value(u"title"_s) == title)
+                found << f;
+    }
+    const auto answer = [](const QString& state, const QVariantMap& login) {
+        return QVariantMap{{u"state"_s, state}, {u"entry"_s, login.value(u"entry"_s)}, {u"title"_s, login.value(u"title"_s)}};
+    };
+    QVariantList same; // for this user
+    for (const auto& f : found) {
+        const QVariantMap login = f.toMap();
+        const QVariantMap values = loginValues(login.value(u"entry"_s).toString());
+        const bool samePassword = values.value(u"password"_s) == password;
+        if (values.value(u"username"_s).toString().compare(username.trimmed(), Qt::CaseInsensitive) == 0) {
+            if (samePassword)
+                return answer(u"known"_s, login);
+            same << f;
+        } else if (username.trimmed().isEmpty()) { // the page didn't say who it is
+            if (samePassword)
+                return answer(u"known"_s, login);
+            if (found.size() == 1)
+                same << f;
+        }
+    }
+    if (!origin.isEmpty() && same.size() == 1)
+        return answer(u"changed"_s, same[0].toMap());
+    return {{u"state"_s, u"new"_s}, {u"entry"_s, QString()}, {u"title"_s, title}};
+}
+
+bool VaultController::saveLogin(const QString& origin, const QString& name, const QString& username, const QString& password, const QString& entry)
+{
+    const QVariantMap now = compareLogin(origin, name, username, password);
+    if (now.value(u"state"_s) != (entry.isEmpty() ? u"new"_s : u"changed"_s) || now.value(u"entry"_s).toString() != entry)
+        return false;
+    const std::unique_ptr<EntryEditor> e(entry.isEmpty() ? newEntry() : openEntry(entry));
+    if (!e)
+        return false;
+    if (entry.isEmpty()) {
+        e->setCategory({}); // not the one that happens to be shown
+        e->setTitle(now.value(u"title"_s).toString());
+        if (!username.trimmed().isEmpty())
+            e->setUsernames({username.trimmed()});
+        if (!origin.isEmpty())
+            e->setUrls({origin});
+    } else {
+        const QVariantList fields = e->fields();
+        for (const auto& f : fields)
+            if (f.toMap().value(u"kind"_s) == u"password"_s) {
+                e->setValue(f.toMap().value(u"fieldId"_s).toString(), password);
+                return e->save();
+            }
+    }
+    e->addField(u"password"_s, password, true);
+    return e->save();
+}
+
 // ---------- Secret key and password ----------
 
 void VaultController::showRecoveryKey(const QString& password)

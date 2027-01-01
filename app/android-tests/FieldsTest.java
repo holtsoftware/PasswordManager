@@ -17,6 +17,9 @@ public final class FieldsTest {
     private static void chosen(String expected, Field... fields) {
         same(expected, Arrays.toString(Fields.choose(Arrays.asList(fields))));
     }
+    private static void saved(String expected, String... typed) {
+        same(expected, Fields.toSave(Arrays.asList(typed), Collections.emptyList()));
+    }
     private static Field field(Kind kind, String origin) { return new Field(kind, origin, false); }
     private static Field focused(Kind kind, String origin) { return new Field(kind, origin, true); }
 
@@ -44,8 +47,8 @@ public final class FieldsTest {
         same(Kind.USERNAME, Fields.kind(none, 0, "text", "username webauthn"));
         same(Kind.USERNAME, Fields.kind(none, 0, "EMAIL", null));
         same(Kind.NONE, Fields.kind(none, 0, "checkbox", null));
-        same(Kind.NONE, Fields.kind(none, 0, "password", "new-password")); // choosing a new one
-        same(Kind.NONE, Fields.kind(new String[] {"newPassword"}, 0x81, null, null));
+        same(Kind.NEW_PASSWORD, Fields.kind(none, 0, "password", "new-password")); // choosing a new one
+        same(Kind.NEW_PASSWORD, Fields.kind(new String[] {"newPassword"}, 0x81, null, null));
         same(Kind.NONE, Fields.kind(none, 0, "text", "one-time-code"));
 
         String a = "https://a.com", b = "https://b.com";
@@ -59,6 +62,18 @@ public final class FieldsTest {
         chosen("[USERNAME, PASSWORD, NONE, NONE]", focused(Kind.USERNAME, a), field(Kind.PASSWORD, a),
             field(Kind.USERNAME, b), field(Kind.PASSWORD, b));
         chosen("[NONE, PASSWORD]", field(Kind.TEXT, b), focused(Kind.PASSWORD, a));
+        // A new account, and changing a password.
+        chosen("[USERNAME, NEW_PASSWORD, NEW_PASSWORD]", focused(Kind.TEXT, a), field(Kind.NEW_PASSWORD, a), field(Kind.NEW_PASSWORD, a));
+        chosen("[PASSWORD, NEW_PASSWORD, NONE]", focused(Kind.PASSWORD, a), field(Kind.NEW_PASSWORD, a), field(Kind.NEW_PASSWORD, b));
+        saved("one", "one");
+        saved("new", "new", "new");
+        saved("new", "old", "new", "new");
+        saved("", "old", "new"); // or the other way round?
+        saved("", "old", "new", "typo");
+        saved("");
+        saved("", "", "");
+        same("new", Fields.toSave(Arrays.asList("old"), Arrays.asList("new", "")));
+        same("", Fields.toSave(Arrays.asList("old"), Arrays.asList("", ""))); // not the old one
         same("[]", Arrays.toString(Fields.choose(Collections.emptyList())));
         System.out.println("All " + checks + " checks passed");
     }

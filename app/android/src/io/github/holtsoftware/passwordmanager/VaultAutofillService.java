@@ -4,6 +4,7 @@ import android.app.PendingIntent;
 import android.app.assist.AssistStructure;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.service.autofill.AutofillService;
 import android.service.autofill.Dataset;
@@ -12,17 +13,22 @@ import android.service.autofill.FillContext;
 import android.service.autofill.FillRequest;
 import android.service.autofill.FillResponse;
 import android.service.autofill.SaveCallback;
+import android.service.autofill.SaveInfo;
 import android.service.autofill.SaveRequest;
 import android.util.Pair;
 import android.view.View;
 import android.view.ViewStructure;
 import android.view.autofill.AutofillId;
+import android.view.autofill.AutofillValue;
 import android.widget.RemoteViews;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Finds login fields in other apps. Offers to open FillActivity, which has the logins; this has none. */
 public final class VaultAutofillService extends AutofillService {
+    private static final String NEW_PASSWORDS = "new_passwords";
     private static int lastRequest = 0;
 
     @Override public void onFillRequest(FillRequest request, CancellationSignal cancel, FillCallback callback) {
@@ -38,13 +44,13 @@ public final class VaultAutofillService extends AutofillService {
         for (int i = 0; i < structure.getWindowNodeCount(); ++i)
             collect(structure.getWindowNodeAt(i).getRootViewNode(), app, "", fields, ids);
 
-        ArrayList<AutofillId> usernames = new ArrayList<>(), passwords = new ArrayList<>(), all = new ArrayList<>();
+        ArrayList<AutofillId> usernames = new ArrayList<>(), passwords = new ArrayList<>(), newPasswords = new ArrayList<>(), all = new ArrayList<>();
         String origin = "";
         Fields.Kind[] kinds = Fields.choose(fields);
         for (int i = 0; i < kinds.length; ++i) {
             if (kinds[i] == Fields.Kind.NONE)
                 continue;
-            (kinds[i] == Fields.Kind.PASSWORD ? passwords : usernames).add(ids.get(i));
+            (kinds[i] == Fields.Kind.PASSWORD ? passwords : kinds[i] == Fields.Kind.USERNAME ? usernames : newPasswords).add(ids.get(i));
             all.add(ids.get(i));
             origin = fields.get(i).origin; // the same for all of them
         }
@@ -52,6 +58,14 @@ public final class VaultAutofillService extends AutofillService {
             callback.onSuccess(null);
             return;
         }
+        FillResponse.Builder response = new FillResponse.Builder();
+        if (!passwords.isEmpty() || !newPasswords.isEmpty())
+            offerToSave(response, app, origin, usernames, passwords, newPasswords);
+        if (passwords.isEmpty() && !newPasswords.isEmpty()) { // a new account: there is nothing to fill in yet
+            callback.onSuccess(response.build());
+            return;
+        }
+        all.removeAll(newPasswords); // an old password doesn't belong there
         Intent intent = new Intent(this, FillActivity.class)
             .putExtra(FillActivity.APP, app)
             .putExtra(FillActivity.ORIGIN, origin)
@@ -67,11 +81,72 @@ public final class VaultAutofillService extends AutofillService {
         Dataset.Builder item = new Dataset.Builder(label).setAuthentication(open.getIntentSender());
         for (AutofillId id : all)
             item.setValue(id, null); // FillActivity has the values
-        callback.onSuccess(new FillResponse.Builder().addDataset(item.build()).build());
+        callback.onSuccess(response.addDataset(item.build()).build());
     }
 
     @Override public void onSaveRequest(SaveRequest request, SaveCallback callback) {
-        callback.onSuccess(); // never asked for
+        Bundle state = request.getClientState(); // from offerToSave()
+        List<FillContext> contexts = request.getFillContexts();
+        if (state == null || contexts.isEmpty()) {
+            callback.onSuccess();
+            return;
+        }
+        Map<AutofillId, String> typed = new HashMap<>();
+        for (FillContext context : contexts) // the newest is last
+            for (int i = 0; i < context.getStructure().getWindowNodeCount(); ++i)
+                values(context.getStructure().getWindowNodeAt(i).getRootViewNode(), typed);
+        List<String> usernames = typed(state, FillActivity.USERNAMES, typed);
+        usernames.removeIf(String::isEmpty);
+        String password = Fields.toSave(typed(state, FillActivity.PASSWORDS, typed), typed(state, NEW_PASSWORDS, typed));
+        if (password.isEmpty()) {
+            callback.onFailure(getString(R.string.save_unclear));
+            return;
+        }
+        // The password stays in this process, so it isn't in the intent.
+        SaveActivity.Login login = new SaveActivity.Login(state.getString(FillActivity.APP), state.getString(FillActivity.ORIGIN),
+            usernames.isEmpty() ? "" : usernames.get(0), password);
+        Intent intent = new Intent(this, SaveActivity.class).putExtra(SaveActivity.NUMBER, SaveActivity.keep(login));
+        PendingIntent open = PendingIntent.getActivity(this, ++lastRequest, intent, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        callback.onSuccess(open.getIntentSender());
+    }
+
+    /** Android then asks the user, once the form is sent, unless what is in it was filled in by us. */
+    private static void offerToSave(FillResponse.Builder response, String app, String origin, ArrayList<AutofillId> usernames,
+                                    ArrayList<AutofillId> passwords, ArrayList<AutofillId> newPasswords) {
+        AutofillId needed = (newPasswords.isEmpty() ? passwords : newPasswords).get(0);
+        ArrayList<AutofillId> others = new ArrayList<>(usernames);
+        others.addAll(passwords);
+        others.addAll(newPasswords);
+        others.remove(needed);
+        int type = SaveInfo.SAVE_DATA_TYPE_PASSWORD | (usernames.isEmpty() ? 0 : SaveInfo.SAVE_DATA_TYPE_USERNAME);
+        SaveInfo.Builder save = new SaveInfo.Builder(type, new AutofillId[] {needed}).setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE);
+        if (!others.isEmpty())
+            save.setOptionalIds(others.toArray(new AutofillId[0]));
+        Bundle state = new Bundle();
+        state.putString(FillActivity.APP, app);
+        state.putString(FillActivity.ORIGIN, origin);
+        state.putParcelableArrayList(FillActivity.USERNAMES, usernames);
+        state.putParcelableArrayList(FillActivity.PASSWORDS, passwords);
+        state.putParcelableArrayList(NEW_PASSWORDS, newPasswords);
+        response.setSaveInfo(save.build()).setClientState(state);
+    }
+
+    private static void values(AssistStructure.ViewNode node, Map<AutofillId, String> out) {
+        AutofillValue value = node.getAutofillValue();
+        if (node.getAutofillId() != null && value != null && value.isText())
+            out.put(node.getAutofillId(), value.getTextValue().toString());
+        for (int i = 0; i < node.getChildCount(); ++i)
+            values(node.getChildAt(i), out);
+    }
+
+    @SuppressWarnings("deprecation") // the replacement needs Android 13
+    private static List<String> typed(Bundle state, String name, Map<AutofillId, String> values) {
+        List<String> out = new ArrayList<>();
+        ArrayList<AutofillId> ids = state.getParcelableArrayList(name);
+        if (ids != null)
+            for (AutofillId id : ids)
+                out.add(values.getOrDefault(id, ""));
+        return out;
     }
 
     private static void collect(AssistStructure.ViewNode node, String app, String origin, List<Fields.Field> fields, List<AutofillId> ids) {

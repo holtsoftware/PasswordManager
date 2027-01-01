@@ -499,6 +499,63 @@ private Q_SLOTS:
         QVERIFY(c->loginValues(id).isEmpty());
     }
 
+    void typedLogins()
+    {
+        auto c = make();
+        const QString site = u"https://www.typed.example.com"_s;
+        QVERIFY(c->compareLogin(site, {}, u"eve"_s, u"one"_s).isEmpty()); // locked
+        QVERIFY(!c->saveLogin(site, {}, u"eve"_s, u"one"_s, {}));
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        const auto state = [&](const QString& origin, const QString& name, const QString& user, const QString& pass) {
+            return c->compareLogin(origin, name, user, pass).value(u"state"_s).toString();
+        };
+        QCOMPARE(state(site, {}, u"eve"_s, {}), QString()); // no password
+        QCOMPARE(state({}, {}, u"eve"_s, u"one"_s), QString()); // from nowhere
+
+        QCOMPARE(state(site, {}, u"eve"_s, u"one"_s), u"new"_s);
+        QVERIFY(c->saveLogin(site, {}, u" eve "_s, u"one"_s, {}));
+        QVERIFY(!c->saveLogin(site, {}, u"eve"_s, u"one"_s, {})); // not twice
+        auto found = c->loginsFor(site).value_or(QVariantList());
+        QCOMPARE(found.size(), 1);
+        const QString id = found[0].toMap().value(u"entry"_s).toString();
+        QCOMPARE(found[0].toMap().value(u"title"_s).toString(), u"typed.example.com"_s);
+        QCOMPARE(c->loginValues(id), (QVariantMap{{u"username"_s, u"eve"_s}, {u"password"_s, u"one"_s}}));
+
+        QCOMPARE(state(site, {}, u"EVE"_s, u"one"_s), u"known"_s);
+        QCOMPARE(state(site, {}, {}, u"one"_s), u"known"_s); // the page didn't have the username
+        QCOMPARE(state(site, {}, {}, u"two"_s), u"changed"_s); // it can only be that one
+        QCOMPARE(state(u"https://other.example.org"_s, {}, u"eve"_s, u"one"_s), u"new"_s);
+
+        // Another password: only changed if that is what the user agreed to.
+        QCOMPARE(c->compareLogin(site, {}, u"eve"_s, u"two"_s).value(u"entry"_s).toString(), id);
+        QVERIFY(!c->saveLogin(site, {}, u"eve"_s, u"two"_s, {}));
+        QVERIFY(!c->saveLogin(site, {}, u"eve"_s, u"two"_s, u"nonsense"_s));
+        QVERIFY(!c->saveLogin(u"https://other.example.org"_s, {}, u"eve"_s, u"two"_s, id)); // another website
+        QCOMPARE(c->loginValues(id).value(u"password"_s).toString(), u"one"_s);
+        QVERIFY(c->saveLogin(site, {}, u"eve"_s, u"two"_s, id));
+        QCOMPARE(c->loginValues(id).value(u"password"_s).toString(), u"two"_s);
+        std::unique_ptr<EntryEditor> e(c->openEntry(id));
+        QCOMPARE(e->history().size(), 1); // and the old one isn't lost
+
+        // Another user, after which a password without a name could be for either.
+        QCOMPARE(state(site, {}, u"bob"_s, u"two"_s), u"new"_s);
+        QVERIFY(c->saveLogin(site, {}, u"bob"_s, u"three"_s, {}));
+        QCOMPARE(state(site, {}, {}, u"four"_s), u"new"_s);
+
+        // Any app can have any name, so it never gets to change a login.
+        QVERIFY(c->saveLogin({}, u"My app"_s, u"eve"_s, u"five"_s, {}));
+        QCOMPARE(state({}, u"My app"_s, u"eve"_s, u"five"_s), u"known"_s);
+        QCOMPARE(state({}, u"My app"_s, u"eve"_s, u"six"_s), u"new"_s);
+        QCOMPARE(state({}, u"typed.example.com"_s, u"eve"_s, u"six"_s), u"new"_s);
+
+        for (const auto& text : {u"typed.example.com"_s, u"My app"_s})
+            for (const auto& f : c->searchLogins(text))
+                c->trashEntry(f.toMap().value(u"entry"_s).toString());
+        c->emptyTrash();
+        idle(*c);
+    }
+
     void fillSettingsPage()
     {
         auto c = make();

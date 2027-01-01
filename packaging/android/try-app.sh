@@ -14,7 +14,8 @@ adb exec-out screencap -p > "$2/start.png"
 for try in $(seq 12); do adb logcat -d | grep -q "TLS: " && break; sleep 5; done
 if ! adb logcat -d | grep -q "TLS: "; then
     echo "The app is stuck while starting"
-    adb logcat -d > "$2/log.txt"
+    adb logcat -d > "$2/log-last.txt"
+cat "$2/log-before-saving.txt" "$2/log-last.txt" > "$2/log.txt" 2>/dev/null
     pid=$(adb shell pidof $app | tr -d '\r')
     adb root
     adb wait-for-device
@@ -83,8 +84,40 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     shot autofill-done
     tap 540 976 # Log in
     adb logcat -d -s TestLogin:I | tail -1 | grep "user=eve password=[^ ]\{12,\}" || { echo "Autofill didn't fill in the login"; failed=1; }
+    sleep 2
+    for button in =Save =Update; do $ui "$button" 2 && { echo "Android asked to save what we filled in"; failed=1; }; done
+
+    # Log in with an account that the vault doesn't have, save it, and have it filled in.
+    login_again() { adb shell am force-stop test.login; adb logcat -c; adb shell am start -W -n test.login/.Login; sleep 3; }
+    adb logcat -d > "$2/log-before-saving.txt"
+    login_again
+    type_in 540 600 mallory
+    type_in 540 760 new-secret-1
+    sleep 1
+    shot save-typed
+    tap 540 976
+    sleep 3
+    shot save-question
+    $ui =Save 10 || { echo "Android didn't offer to save the login"; failed=1; }
+    sleep 2
+    shot save-done
+    sleep 4
+    login_again
+    tap 540 760
+    sleep 3
+    tap 300 920
+    sleep 4
+    type_in 540 1040 test
+    shot save-found
+    tap 540 1160
+    sleep 3
+    tap 540 976
+    sleep 1
+    shot save-filled
+    adb logcat -d -s TestLogin:I | tail -1 | grep "user=mallory password=new-secret-1" || { echo "The saved login wasn't filled in"; failed=1; }
 fi
-adb logcat -d > "$2/log.txt"
+adb logcat -d > "$2/log-last.txt"
+cat "$2/log-before-saving.txt" "$2/log-last.txt" > "$2/log.txt" 2>/dev/null
 grep "TLS: 1 OpenSSL 3" "$2/log.txt" || { echo "Secure connections don't work"; failed=1; }
 grep -E "AndroidRuntime|FATAL|passwordmanager.*(rror|arn)|qml" "$2/log.txt" | head -40
 adb shell pidof $app || { echo "The app isn't running"; exit 1; }

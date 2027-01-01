@@ -7,6 +7,12 @@
     <string name="fill_search">Search</string>
     <string name="fill_locked">The vault is locked. Unlock it in the app, then come back here.</string>
     <string name="fill_open">Open Password Manager</string>
+    <string name="save_change">Change the password of \"%1$s\" to the new one? The old one stays in its history.\n%2$s</string>
+    <string name="save_change_button">Change password</string>
+    <string name="save_done">Saved in Password Manager</string>
+    <string name="save_known">Password Manager already has this login</string>
+    <string name="save_failed">The login couldn\'t be saved</string>
+    <string name="save_unclear">It isn\'t clear which password is the new one</string>
     <string name="passkey_unlock">Unlock Password Manager</string>
     <string name="passkey_account">Password Manager</string>
     <string name="passkey_checking">Checking the website…</string>

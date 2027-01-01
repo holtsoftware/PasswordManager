@@ -201,6 +201,29 @@ void JNICALL onGet(JNIEnv*, jclass, jint request, jstring entry, jstring origin)
     }, Qt::QueuedConnection);
 }
 
+constexpr const char* saveActivity = "io/github/holtsoftware/passwordmanager/SaveActivity";
+
+void JNICALL onCompare(JNIEnv*, jclass, jint request, jstring origin, jstring name, jstring username, jstring password)
+{
+    QMetaObject::invokeMethod(qApp, [request, origin = toQt(origin), name = toQt(name), username = toQt(username), password = toQt(password)] {
+        const bool unlocked = fillFrom && fillFrom->status() == VaultController::Unlocked;
+        const QVariantMap found = unlocked ? fillFrom->compareLogin(origin, name, username, password) : QVariantMap{{u"state"_s, u"locked"_s}};
+        QJniObject::callStaticMethod<void>(saveActivity, "compared", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", request,
+                                           QJniObject::fromString(found[u"state"_s].toString()).object<jstring>(),
+                                           QJniObject::fromString(found[u"entry"_s].toString()).object<jstring>(),
+                                           QJniObject::fromString(found[u"title"_s].toString()).object<jstring>());
+    }, Qt::QueuedConnection);
+}
+
+void JNICALL onSave(JNIEnv*, jclass, jint request, jstring origin, jstring name, jstring username, jstring password, jstring entry)
+{
+    QMetaObject::invokeMethod(qApp, [request, origin = toQt(origin), name = toQt(name), username = toQt(username), password = toQt(password),
+                                     entry = toQt(entry)] {
+        const jboolean ok = fillFrom && fillFrom->saveLogin(origin, name, username, password, entry);
+        QJniObject::callStaticMethod<void>(saveActivity, "saved", "(IZ)V", request, ok);
+    }, Qt::QueuedConnection);
+}
+
 }
 
 namespace {
@@ -376,6 +399,10 @@ void setUpAutofill(VaultController* vault)
     env.registerNativeMethods(fillActivity, {
         {const_cast<char*>("find"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onFind)},
         {const_cast<char*>("get"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onGet)},
+    });
+    env.registerNativeMethods(saveActivity, {
+        {const_cast<char*>("compare"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onCompare)},
+        {const_cast<char*>("save"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onSave)},
     });
     env.registerNativeMethods(passkeysClass, {
         {const_cast<char*>("find"), const_cast<char*>("(IZLjava/lang/String;Ljava/lang/String;[BLjava/lang/String;[[B)V"), reinterpret_cast<void*>(onPasskeyFind)},

@@ -157,6 +157,12 @@ public:
     QVariantList searchLogins(const QString& text) const;
     // {username, password, otp}, or empty if it can't be read.
     QVariantMap loginValues(const QString& entry);
+    // What to do with a login that the user typed. {state, entry, title}, where the state is "new", "known", or "changed"
+    // if the entry has another password. Empty if it can't be saved. Without a website, `name` is the app's name, and as
+    // any app can choose that, it never changes an entry.
+    QVariantMap compareLogin(const QString& origin, const QString& name, const QString& username, const QString& password);
+    // `entry` is the one to change, or empty for a new one. Fails if compareLogin() doesn't say the same anymore.
+    bool saveLogin(const QString& origin, const QString& name, const QString& username, const QString& password, const QString& entry);
 
     void entriesChanged(); // after a local edit: refreshes the lists and syncs soon
     void reportError(pm_status status);

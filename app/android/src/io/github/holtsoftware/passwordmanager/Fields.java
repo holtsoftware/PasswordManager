@@ -1,5 +1,6 @@
 package io.github.holtsoftware.passwordmanager;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -8,7 +9,7 @@ import java.util.Set;
 
 /** Decides what may be filled in where. Uses nothing from Android, so it can be tested anywhere. */
 final class Fields {
-    enum Kind { NONE, TEXT, USERNAME, PASSWORD }
+    enum Kind { NONE, TEXT, USERNAME, PASSWORD, NEW_PASSWORD }
 
     /** One input field on the screen. */
     static final class Field {
@@ -36,6 +37,25 @@ final class Fields {
 
     static boolean isBrowser(String app) { return BROWSERS.contains(app); }
 
+    private static boolean isPassword(Kind kind) { return kind == Kind.PASSWORD || kind == Kind.NEW_PASSWORD; }
+
+    /**
+     * The password to save, from what was typed in a form's password fields and in its fields for a new password, in
+     * their order. "" if there is none, or if it isn't clear which one it is.
+     */
+    static String toSave(List<String> passwords, List<String> newPasswords) {
+        List<String> typed = new ArrayList<>();
+        for (String p : newPasswords.isEmpty() ? passwords : newPasswords)
+            if (!p.isEmpty())
+                typed.add(p);
+        int n = typed.size();
+        if (n == 0)
+            return "";
+        String last = typed.get(n - 1);
+        // The old one, and then the new one twice. Or a new one twice.
+        return n == 1 || last.equals(typed.get(n - 2)) ? last : "";
+    }
+
     /** The website, or "" if there is none or the app isn't trusted to say so. */
     static String origin(String app, String scheme, String domain) {
         if (!isBrowser(app) || domain == null || domain.isEmpty())
@@ -54,8 +74,10 @@ final class Fields {
         boolean username = false, password = false;
         for (String h : all.toString().toLowerCase(Locale.ROOT).trim().split("\\s+")) {
             switch (h) {
-            case "new-password": case "newpassword": case "one-time-code": case "smsotpcode": case "2faappotpcode":
-                return Kind.NONE; // an old password doesn't belong there
+            case "new-password": case "newpassword":
+                return Kind.NEW_PASSWORD;
+            case "one-time-code": case "smsotpcode": case "2faappotpcode":
+                return Kind.NONE;
             case "password": case "current-password":
                 password = true;
                 break;
@@ -89,7 +111,7 @@ final class Fields {
     }
 
     /**
-     * What to fill, in the order of `fields`: USERNAME, PASSWORD or NONE for each. Only fields of the same website
+     * What each of `fields` is for: USERNAME, PASSWORD, NEW_PASSWORD (to save, but not to fill) or NONE. Only fields of the same website
      * as the one the user is in, as a page can contain frames from others.
      */
     static Kind[] choose(List<Field> fields) {
@@ -105,11 +127,11 @@ final class Fields {
         int firstPassword = -1;
         for (int i = 0; i < out.length; ++i) {
             Field f = fields.get(i);
-            if (!f.origin.equals(origin) || (f.kind != Kind.USERNAME && f.kind != Kind.PASSWORD))
+            if (!f.origin.equals(origin) || (f.kind != Kind.USERNAME && !isPassword(f.kind)))
                 continue;
             out[i] = f.kind;
             username |= f.kind == Kind.USERNAME;
-            if (f.kind == Kind.PASSWORD && firstPassword < 0)
+            if (isPassword(f.kind) && firstPassword < 0)
                 firstPassword = i;
         }
         // Without a marked username field, it's the text field just before the password.
