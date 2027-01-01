@@ -172,6 +172,35 @@ private Q_SLOTS:
         QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).removeRecursively();
     }
 
+    // Qt ignores the names of password fields, so those need a description, which is more than just "Password".
+    // Comes first, because it needs the setup page.
+    void setupFieldsHaveNames()
+    {
+        QAccessible::setActive(true); // as with a screen reader: without one, placeholders aren't descriptions
+        auto c = make();
+        QCOMPARE(c->status(), VaultController::Setup);
+        VaultController::setInstance(c.get());
+        BrowserBridge bridge(c.get());
+        BrowserBridge::setInstance(&bridge);
+        QQmlApplicationEngine engine;
+        engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
+        auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+        QVERIFY(w);
+        QStringList names;
+        const std::function<void(QQuickItem*)> look = [&](QQuickItem* i) {
+            if (!i->isVisible())
+                return;
+            auto* a = QAccessible::queryAccessibleInterface(i);
+            if (a && a->role() == QAccessible::EditableText && !i->property("readOnly").toBool())
+                names += a->state().passwordEdit ? a->text(QAccessible::Description) : a->text(QAccessible::Name);
+            for (auto* child : i->childItems())
+                look(child);
+        };
+        QTRY_VERIFY((names.clear(), look(w->contentItem()), names.size() >= 2));
+        QVERIFY2(names.contains(u"Master password"_s) && names.contains(u"Repeat the master password"_s), qPrintable(names.join(u", "_s)));
+        QVERIFY2(!names.contains(QString()) && !names.contains(u"Password"_s), qPrintable(names.join(u", "_s)));
+    }
+
     void setupMistakes()
     {
         auto c = make();
@@ -1499,33 +1528,6 @@ private Q_SLOTS:
         last.reset(); // gone before it's time
         QTest::qWait(1000);
         QCOMPARE(events.size(), 5);
-    }
-
-    // Qt ignores the names of password fields, so those need a description, which is more than just "Password".
-    void setupFieldsHaveNames()
-    {
-        auto c = make();
-        c->addAnother();
-        VaultController::setInstance(c.get());
-        BrowserBridge bridge(c.get());
-        BrowserBridge::setInstance(&bridge);
-        QQmlApplicationEngine engine;
-        engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
-        auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
-        QVERIFY(w);
-        QStringList names;
-        const std::function<void(QQuickItem*)> look = [&](QQuickItem* i) {
-            if (!i->isVisible())
-                return;
-            auto* a = QAccessible::queryAccessibleInterface(i);
-            if (a && a->role() == QAccessible::EditableText && !i->property("readOnly").toBool())
-                names += a->state().passwordEdit ? a->text(QAccessible::Description) : a->text(QAccessible::Name);
-            for (auto* child : i->childItems())
-                look(child);
-        };
-        QTRY_VERIFY((names.clear(), look(w->contentItem()), names.size() >= 2));
-        QVERIFY2(names.contains(u"Master password"_s) && names.contains(u"Repeat the master password"_s), qPrintable(names.join(u", "_s)));
-        QVERIFY2(!names.contains(QString()) && !names.contains(u"Password"_s), qPrintable(names.join(u", "_s)));
     }
 
     // Types into the real page, as a user would.
