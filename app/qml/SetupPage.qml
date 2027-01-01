@@ -94,6 +94,7 @@ Kirigami.ScrollablePage {
                 Controls.TextField {
                     Layout.fillWidth: true
                     readOnly: true
+                    Accessible.name: qsTr("Folder")
                     text: decodeURIComponent(page.folder.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, ""))
                     placeholderText: qsTr("A folder that syncs, such as Nextcloud")
                 }
@@ -105,16 +106,19 @@ Kirigami.ScrollablePage {
             }
             Controls.TextField {
                 id: nameField
+                Accessible.name: qsTr("Name")
                 Kirigami.FormData.label: qsTr("Name:")
                 visible: !page.existing
                 text: qsTr("My vault")
             }
             Kirigami.PasswordField {
                 id: passwordField
+                Accessible.name: qsTr("Master password")
                 Kirigami.FormData.label: qsTr("Master password:")
             }
             Kirigami.PasswordField {
                 id: repeatField
+                Accessible.name: qsTr("Repeat the master password")
                 Kirigami.FormData.label: qsTr("Repeat it:")
                 visible: !page.existing
             }
@@ -137,6 +141,7 @@ Kirigami.ScrollablePage {
             }
             Controls.TextField {
                 id: keyField
+                Accessible.name: qsTr("Secret key")
                 Kirigami.FormData.label: qsTr("Secret key:")
                 visible: page.existing
                 Layout.fillWidth: true

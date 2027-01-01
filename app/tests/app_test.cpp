@@ -4,6 +4,7 @@
 #include "vaultcontroller.h"
 #include "fillvaults.h"
 
+#include <QAccessible>
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -1335,6 +1336,30 @@ private Q_SLOTS:
         QTRY_VERIFY(editing());
         QTRY_VERIFY(item("title") && item("generate") && item("fieldMenuButton"));
         shoot(w, u"edit"_s);
+        // Screen readers need a name for every field, and on iOS an empty one without a name doesn't exist for them.
+        int fields = 0;
+        QStringList nameless;
+        const std::function<void(QQuickItem*)> check = [&](QQuickItem* i) {
+            if (!i->isVisible())
+                return;
+            auto* a = QAccessible::queryAccessibleInterface(i);
+            if (a && (a->role() == QAccessible::EditableText || a->role() == QAccessible::ComboBox)) {
+                ++fields;
+                if (a->text(QAccessible::Name).isEmpty())
+                    nameless += QString::fromLatin1(i->metaObject()->className()) + u" "_s + i->objectName();
+            }
+            for (auto* child : i->childItems())
+                check(child);
+        };
+        check(item("entryPage"));
+        QVERIFY2(fields >= 5, qPrintable(QString::number(fields))); // title, username, website, tags and password
+        QVERIFY2(nameless.isEmpty(), qPrintable(nameless.join(u", "_s)));
+        // The keyboard of an iPhone doesn't cover the buttons.
+        const qreal height = item("entryPage")->height();
+        w->setProperty("keyboardSpace", 200);
+        QTRY_COMPARE(item("entryPage")->height(), height - 200);
+        w->setProperty("keyboardSpace", 0);
+        QTRY_COMPARE(item("entryPage")->height(), height);
         QMetaObject::invokeMethod(item("reveal"), "clicked");
         QTRY_COMPARE(item("password")->property("text").toString(), u"old"_s);
         QMetaObject::invokeMethod(item("generate"), "clicked");

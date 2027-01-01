@@ -109,6 +109,7 @@ Kirigami.Dialog {
             Controls.Label { text: dialog.options.pronounceable ? qsTr("Words") : qsTr("Length") }
             Controls.Slider {
                 objectName: "size"
+                Accessible.name: dialog.options.pronounceable ? qsTr("Words") : qsTr("Length")
                 Layout.fillWidth: true
                 // Before the value, which would be cut off at the limits of the other kind.
                 from: dialog.options.pronounceable ? 3 : 8
@@ -132,6 +133,7 @@ Kirigami.Dialog {
                 Controls.Label { Layout.fillWidth: true; text: qsTr("Separated by") }
                 Controls.ComboBox {
                     objectName: "separator"
+                    Accessible.name: qsTr("Separated by")
                     textRole: "text"
                     valueRole: "value"
                     model: [

@@ -259,7 +259,7 @@ final class Walkthrough: XCTestCase {
         search.typeText("zebra")
         sleep(3)
         loginShot("29-found")
-        login.staticTexts["zebra"].firstMatch.tap()
+        login.staticTexts.matching(NSPredicate(format: "label ==[c] 'zebra'")).firstMatch.tap() // the keyboard starts titles with a capital
         let filled = login.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'user=eve length=' AND NOT label ENDSWITH '=0'")).firstMatch
         XCTAssertTrue(filled.waitForExistence(timeout: 20), "The login wasn't filled in")
         loginShot("30-done")

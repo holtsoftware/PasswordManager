@@ -12,6 +12,10 @@ Kirigami.ApplicationWindow {
     minimumWidth: Kirigami.Units.gridUnit * 18
     minimumHeight: Kirigami.Units.gridUnit * 20
     pageStack.defaultColumnWidth: Kirigami.Units.gridUnit * 18
+    // iOS puts its keyboard over the window, which would hide the buttons at the bottom. Android makes the window smaller.
+    property real keyboardSpace: Qt.platform.os === "ios" && Qt.inputMethod.visible
+        ? Math.max(0, Qt.inputMethod.keyboardRectangle.height - (Screen.height - y - height)) : 0
+    pageStack.anchors.bottomMargin: keyboardSpace
 
     readonly property string wanted: Vault.recoveryKey !== "" ? "RecoveryPage"
         : Vault.status === Vault.Setup || Vault.adding ? "SetupPage"

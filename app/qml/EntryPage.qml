@@ -274,7 +274,7 @@ Kirigami.ScrollablePage {
             otpField.text = "";
         }
         onRejected: otpField.text = ""
-        Controls.TextField { id: otpField; inputMethodHints: Qt.ImhSensitiveData }
+        Controls.TextField { id: otpField; Accessible.name: qsTr("Setup key or link"); inputMethodHints: Qt.ImhSensitiveData }
     }
     Kirigami.Dialog {
         id: historyDialog
@@ -382,12 +382,14 @@ Kirigami.ScrollablePage {
             id: titleField
             visible: page.editing
             objectName: "title"
+            Accessible.name: page.editor.isTemplate ? qsTr("Template name") : qsTr("Title") // without a name, iOS leaves it out
             Kirigami.FormData.label: page.editor.isTemplate ? qsTr("Template name:") : qsTr("Title:")
             Layout.fillWidth: true
             text: page.editor.title
         }
         CategoryBox {
             objectName: "category"
+            Accessible.name: qsTr("Category")
             vaultId: page.editor.vaultId
             visible: page.editing && page.categories.length > 0
             Kirigami.FormData.label: qsTr("Category:")
@@ -405,6 +407,8 @@ Kirigami.ScrollablePage {
             Controls.TextArea {
                 id: usernamesField
                 objectName: "usernames"
+                Accessible.name: qsTr("Username")
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 Layout.fillWidth: true
                 text: page.editor.usernames.join("\n")
                 KeyNavigation.priority: KeyNavigation.BeforeItem
@@ -423,6 +427,9 @@ Kirigami.ScrollablePage {
             Kirigami.FormData.label: qsTr("Website:")
             Controls.TextArea {
                 id: urlsField
+                objectName: "urls"
+                Accessible.name: qsTr("Website")
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 Layout.fillWidth: true
                 text: page.editor.urls.join("\n")
                 KeyNavigation.priority: KeyNavigation.BeforeItem
@@ -439,6 +446,7 @@ Kirigami.ScrollablePage {
         }
         Controls.TextField {
             id: tagsField
+            Accessible.name: qsTr("Tags")
             visible: page.editing
             Kirigami.FormData.label: qsTr("Tags:")
             Layout.fillWidth: true
@@ -475,6 +483,7 @@ Kirigami.ScrollablePage {
                 Controls.TextField {
                     Layout.fillWidth: true
                     objectName: "password"
+                    Accessible.name: page.label(field.modelData)
                     visible: field.isPassword && page.editing
                     readOnly: !field.revealed
                     font.family: "monospace"
@@ -485,6 +494,7 @@ Kirigami.ScrollablePage {
                 }
                 Controls.TextArea {
                     Layout.fillWidth: true
+                    Accessible.name: page.label(field.modelData)
                     visible: page.editing && !field.isPassword && !field.isOtp && !field.isPasskey
                     readOnly: !field.revealed
                     text: field.isPassword || field.isOtp || field.isPasskey ? "" : field.revealed ? field.value() : "••••••••••••"

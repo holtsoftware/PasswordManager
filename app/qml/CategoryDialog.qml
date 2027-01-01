@@ -31,11 +31,13 @@ Kirigami.PromptDialog {
         Controls.TextField {
             id: nameField
             objectName: "categoryName"
+            Accessible.name: qsTr("Name")
             Kirigami.FormData.label: qsTr("Name:")
             onAccepted: dialog.accept()
         }
         CategoryBox {
             id: parentBox
+            Accessible.name: qsTr("Inside of")
             Kirigami.FormData.label: qsTr("Inside of:")
             except: dialog.categoryId
         }
