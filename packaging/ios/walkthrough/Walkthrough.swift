@@ -279,8 +279,9 @@ final class Walkthrough: XCTestCase {
         for a in apps {
             for label in labels {
                 let e = a.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@ AND elementType IN %@", label,
-                    [XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.staticText.rawValue] as NSArray)).firstMatch
-                if e.exists { return e }
+                    [XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.staticText.rawValue] as NSArray)).allElementsBoundByIndex
+                    .first { $0.exists && $0.frame.minY > 60 } // above that is the link back to the app before, with its name
+                if let e { return e }
             }
         }
         return nil
@@ -315,9 +316,11 @@ final class Walkthrough: XCTestCase {
         sleep(5)
         safari.open(URL(string: "http://localhost:8123/")!)
         let register = safari.webViews.buttons["Register"]
-        for _ in 1...5 where !register.exists { // what Safari says when it is new
-            if let tip = systemElement(["Continue", "Not Now", "Close"], in: apps) { tip.tap() }
-            _ = register.waitForExistence(timeout: 10)
+        // The page needs a while. Not "Close": Safari's button to stop loading is called that too.
+        for _ in 1...5 where !register.waitForExistence(timeout: 20) {
+            if let tip = systemElement(["Continue", "Not Now"], in: apps) { // what Safari says when it is new
+                tip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
         }
         dump("40-website", apps)
         XCTAssertTrue(register.exists, "Safari doesn't show the test website")
@@ -407,12 +410,15 @@ final class Walkthrough: XCTestCase {
         sleep(5)
         dump("53-offer", apps)
         let search = login.searchFields.firstMatch
-        for step in 1...4 where !login.navigationBars["Password Manager"].exists {
-            if let b = systemElement(["Password Manager", "AutoFill Code from Password Manager", "Passwords", "AutoFill Password", "Verification Codes"], in: apps) {
+        // iOS offers nothing above the keyboard, because it doesn't know that we have codes. The field's menu has AutoFill.
+        for step in 1...8 where !login.navigationBars["Password Manager"].exists {
+            if let b = systemElement(["Password Manager", "Passwords", "AutoFill"], in: [login]) {
                 print("iOS's window: tapping '\(b.label)'")
                 b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else {
+                login.textFields["Code"].press(forDuration: 1.2)
             }
-            sleep(5)
+            sleep(3)
             dump("54-codes-\(step)", apps)
         }
         unlockAutofill(in: login, until: search)
@@ -423,6 +429,10 @@ final class Walkthrough: XCTestCase {
         sleep(3)
         dump("55-found", apps)
         login.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
+        let kind = login.alerts.buttons["2FA code"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 15), "The item's code isn't offered")
+        dump("55-kinds", apps)
+        kind.tap()
         XCTAssertTrue(login.staticTexts["code length=6"].waitForExistence(timeout: 20), "The code wasn't filled in")
         dump("56-done", apps)
     }

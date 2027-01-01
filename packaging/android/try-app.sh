@@ -90,9 +90,14 @@ if [ $# -ge 3 ]; then # fill in a login in another app
     # Log in with an account that the vault doesn't have, save it, and have it filled in.
     login_again() { adb shell am force-stop test.login; adb logcat -d >> "$out/log-before-saving.txt"; adb logcat -c; adb shell am start -W -n test.login/.Login; sleep 3; }
     type_login() { # <user> <password> <name of the pictures>: logs in, and agrees to save it
-        login_again
-        type_in 540 600 "$1"
-        type_in 540 760 "$2"
+        for try in 1 2 3; do
+            login_again
+            type_in 540 600 "$1"
+            type_in 540 760 "$2"
+            # The emulator sometimes loses part of it.
+            adb shell uiautomator dump /sdcard/ui.xml > /dev/null
+            adb exec-out cat /sdcard/ui.xml | python3 "$(dirname "$0")/typed.py" "$1" "$2" && break
+        done
         tap 540 976
         sleep 3
         shot "$3-question"

@@ -17,7 +17,7 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-enum class Wanted { Login, Code, NewPasskey }; // with Login, a passkey may be wanted too
+enum class Wanted { Login, Code, Text, NewPasskey }; // with Login, a passkey may be wanted too
 
 QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QByteArray(); }
 
@@ -127,6 +127,12 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
 {
     [self prepareCredentialListForServiceIdentifiers:identifiers];
     _wanted = Wanted::Code;
+}
+
+// From the menu of any text field. iOS doesn't say which app or website that is in.
+- (void)prepareInterfaceForUserChoosingTextToInsert API_AVAILABLE(ios(18.0))
+{
+    _wanted = Wanted::Text;
 }
 
 - (void)prepareInterfaceForPasskeyRegistration:(id<ASCredentialRequest>)registration
@@ -306,6 +312,8 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
         return nil;
     if (_wanted == Wanted::NewPasskey)
         return (u"Where should the passkey for "_s + _ask.site + (_ask.userName.isEmpty() ? QString() : u" ("_s + _ask.userName + u')') + u" be saved?"_s).toNSString();
+    if (_wanted == Wanted::Text)
+        return @"Search for the item to insert something from. Only continue if you trust this app or website.";
     if (_url.isEmpty())
         return _wanted == Wanted::Code ? @"Search for the login that has the code. Only continue if you trust this app." : @"Search for the login to fill in. Only continue if you trust this app.";
     return _logins.isEmpty() ? @"There is no login for this website. Search for another one only if you trust it." : @"For this website";
@@ -337,6 +345,8 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
         return [self createPasskeyIn:ref];
     if (_wanted == Wanted::Code)
         return [self fillCodeFrom:ref];
+    if (_wanted == Wanted::Text)
+        return [self chooseTextFrom:ref];
     if (row < _passkeys)
         return [self signInWith:ref];
     [self work:^(FillVaults* vaults) {
@@ -415,6 +425,51 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
                 return [self say:@"This login has no 2FA code."];
             if (@available(iOS 18.0, *))
                 [self.extensionContext completeOneTimeCodeRequestWithSelectedCredential:[ASOneTimeCodeCredential credentialWithCode:code] completionHandler:nil];
+        });
+    }];
+}
+
+// Asks which of the item's values to insert.
+- (void)chooseTextFrom:(const QString&)chosen
+{
+    const QString ref = chosen;
+    [self work:^(FillVaults* vaults) {
+        const auto values = vaults->values(ref);
+        const bool username = values && !values->username.isEmpty(), password = values && !values->password.isEmpty(), code = values && !values->otp.isEmpty();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busy = false;
+            if (!username && !password && !code)
+                return [self say:@"This item has nothing to insert."];
+            UIAlertController* const choice = [UIAlertController alertControllerWithTitle:@"What should be inserted?" message:nil preferredStyle:UIAlertControllerStyleAlert];
+            void (^add)(NSString*, QString FillVaults::Values::*) = ^(NSString* title, QString FillVaults::Values::* value) {
+                [choice addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self insert:value from:ref]; }]];
+            };
+            if (username)
+                add(@"Username", &FillVaults::Values::username);
+            if (password)
+                add(@"Password", &FillVaults::Values::password);
+            if (code)
+                add(@"2FA code", &FillVaults::Values::otp);
+            [choice addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:choice animated:YES completion:nil];
+        });
+    }];
+}
+
+// Reads it again, because a 2FA code may have changed in the meantime.
+- (void)insert:(QString FillVaults::Values::*)value from:(const QString&)chosen
+{
+    const QString ref = chosen;
+    [self work:^(FillVaults* vaults) {
+        const auto values = vaults->values(ref);
+        NSString* const text = values && !((*values).*value).isEmpty() ? ((*values).*value).toNSString() : nil;
+        if (text)
+            vaults->lock();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!text)
+                return [self say:@"This can't be inserted."];
+            if (@available(iOS 18.0, *))
+                [self.extensionContext completeRequestWithTextToInsert:text completionHandler:nil];
         });
     }];
 }
