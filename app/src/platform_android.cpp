@@ -1,3 +1,4 @@
+#include "documentstorage.h"
 #include "platform.h"
 #include "recoverysheet.h"
 #include "vaultcontroller.h"
@@ -197,6 +198,81 @@ void JNICALL onGet(JNIEnv*, jclass, jint request, jstring entry, jstring origin)
     }, Qt::QueuedConnection);
 }
 
+}
+
+namespace {
+
+constexpr const char* folderClass = "io/github/holtsoftware/passwordmanager/Folder";
+
+// Used in the background, where the calls may take as long as they need.
+class AndroidFolder : public DocumentTree {
+public:
+    explicit AndroidFolder(const QString& address) : address_(QJniObject::fromString(address)) {}
+
+    std::optional<QList<Item>> list(const QString& folder) override
+    {
+        const QJniObject id = QJniObject::fromString(folder);
+        const QJniObject found = QJniObject::callStaticObjectMethod(folderClass, "list",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;",
+            context().object(), address_.object<jstring>(), id.object<jstring>());
+        if (!found.isValid())
+            return {};
+        QJniEnvironment env;
+        const auto array = found.object<jobjectArray>();
+        const auto at = [&](jsize i) { return QJniObject::fromLocalRef(env->GetObjectArrayElement(array, i)).toString(); };
+        QList<Item> out;
+        for (jsize i = 0; i + 4 < env->GetArrayLength(array); i += 5)
+            out << Item{at(i), at(i + 1), !at(i + 2).isEmpty(), at(i + 3).toLongLong(), at(i + 4).toLongLong()};
+        return out;
+    }
+    std::optional<QByteArray> read(const QString& id) override
+    {
+        const QJniObject file = QJniObject::fromString(id);
+        const QJniObject data = QJniObject::callStaticObjectMethod(folderClass, "read",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)[B", context().object(), address_.object<jstring>(),
+            file.object<jstring>());
+        if (!data.isValid())
+            return {};
+        return fromJava(data.object<jbyteArray>());
+    }
+    bool write(const QString& id, const QByteArray& data) override
+    {
+        const QJniObject file = QJniObject::fromString(id), bytes = toJava(data);
+        return QJniObject::callStaticMethod<jboolean>(folderClass, "write",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[B)Z", context().object(), address_.object<jstring>(),
+            file.object<jstring>(), bytes.object<jbyteArray>());
+    }
+    QString create(const QString& folder, const QString& name, bool isFolder) override
+    {
+        const QJniObject parent = QJniObject::fromString(folder), wanted = QJniObject::fromString(name);
+        const QJniObject id = QJniObject::callStaticObjectMethod(folderClass, "create",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;",
+            context().object(), address_.object<jstring>(), parent.object<jstring>(), wanted.object<jstring>(),
+            static_cast<jboolean>(isFolder));
+        return id.isValid() ? id.toString() : QString();
+    }
+    bool remove(const QString& id) override
+    {
+        const QJniObject file = QJniObject::fromString(id);
+        return QJniObject::callStaticMethod<jboolean>(folderClass, "remove",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z", context().object(), address_.object<jstring>(),
+            file.object<jstring>());
+    }
+
+private:
+    const QJniObject address_;
+};
+
+}
+
+std::shared_ptr<DocumentTree> openFolderOnAndroid(const QString& address) { return std::make_shared<AndroidFolder>(address); }
+
+QString keepFolderOnAndroid(const QString& address)
+{
+    const QJniObject given = QJniObject::fromString(address);
+    const QJniObject kept = QJniObject::callStaticObjectMethod(folderClass, "keep",
+        "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;", context().object(), given.object<jstring>());
+    return kept.isValid() ? kept.toString() : QString();
 }
 
 void setUpAutofill(VaultController* vault)

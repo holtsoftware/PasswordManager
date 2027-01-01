@@ -219,6 +219,7 @@ jobs:
           script: |
             packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots login-test.apk
             packaging/android/try-fingerprint.sh android-screenshots
+            packaging/android/try-folder.sh android-screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:

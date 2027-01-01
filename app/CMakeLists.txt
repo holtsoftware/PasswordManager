@@ -10,7 +10,7 @@ qt_add_qml_module(pmapp
         src/clipboard.cpp src/clipboard.h
         src/entryeditor.cpp src/entryeditor.h
         src/entrymodel.cpp src/entrymodel.h
-        src/fillvaults.cpp src/fillvaults.h
+        src/documentstorage.cpp src/documentstorage.h src/fillvaults.cpp src/fillvaults.h
         src/keyseal.cpp src/keyseal.h
         src/onedrive.cpp src/onedrive.h
         src/platform.h

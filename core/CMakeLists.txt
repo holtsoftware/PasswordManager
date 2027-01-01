@@ -71,6 +71,7 @@ if(BUILD_TESTING)
     # Uses the shared library, as apps do.
     add_executable(pmcore_capi_tests tests/capi_test.cpp)
     target_link_libraries(pmcore_capi_tests PRIVATE pmcore pm_warnings Catch2::Catch2WithMain)
+    target_compile_definitions(pmcore_capi_tests PRIVATE PM_TEST_VAULT="${PROJECT_SOURCE_DIR}/packaging/android/test-vault")
     catch_discover_tests(pmcore_capi_tests)
 endif()
 

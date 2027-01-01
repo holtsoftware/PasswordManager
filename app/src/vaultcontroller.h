@@ -1,6 +1,7 @@
 #pragma once
 #include "keyseal.h"
 #include "clipboard.h"
+#include "documentstorage.h"
 #include "entryeditor.h"
 #include "entrymodel.h"
 #include "onedrive.h"
@@ -91,6 +92,9 @@ public:
 
     // Where new vaults go, each in its own folder.
     static QString vaultsFolder();
+    // For folders that Android only gives access to as documents, with an address that starts with "content://".
+    static std::function<std::shared_ptr<DocumentTree>(QString address)> openDocuments;
+    static std::function<QString(QString address)> keepDocuments; // also after a restart; empty if that isn't allowed
     static QByteArray fillList(); // for FillVaults: which vaults there are, the main one first
     QVariantList vaults() const;
     // Vaults in that folder that aren't set up on this device yet: {name, folder}

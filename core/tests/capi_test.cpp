@@ -2,8 +2,10 @@
 #include "pmcore.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <random>
 #include <set>
 #include <string>
@@ -802,4 +804,48 @@ TEST_CASE("C API: passphrases have the right number of words and don't repeat")
     CHECK(pm_generate_passphrase(&options, s.out()) == PM_ERR_INVALID_ARG);
     CHECK(pm_passphrase_bits(&options, &bits) == PM_ERR_INVALID_ARG);
     CHECK(pm_generate_passphrase(nullptr, s.out()) == PM_ERR_INVALID_ARG);
+}
+
+// The vault that the Android test opens. To make it again after a change of the format:
+// PM_MAKE_VAULT=packaging/android/test-vault build/core/pmcore_capi_tests "Make the vault for the Android test"
+TEST_CASE("Make the vault for the Android test", "[.]")
+{
+    const char* folder = std::getenv("PM_MAKE_VAULT");
+    REQUIRE(folder);
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    Folder f;
+    f.shared = folder;
+    Device d(f, "maker");
+    Secret key, formatted;
+    const pm_config c = d.config();
+    REQUIRE(pm_vault_create(&c, d.storage, str("Shared"), Pass("only-a-test-password"), key.out(), d.vault.out()) == PM_OK);
+    d.add("Folder login", "from-the-folder");
+    d.sync();
+    REQUIRE(pm_secret_key_format(key, formatted.out()) == PM_OK);
+    std::ofstream(std::string(folder) + ".key", std::ios::binary) << text(formatted) << '\n';
+}
+
+TEST_CASE("C API: the vault for the Android test can be opened")
+{
+    std::ifstream in(PM_TEST_VAULT ".key");
+    if (!in)
+        SKIP("The source code isn't on this device");
+    std::string line;
+    std::getline(in, line);
+    while (!line.empty() && line.back() == '\r')
+        line.pop_back();
+    Folder f;
+    fs::copy(PM_TEST_VAULT, f.shared, fs::copy_options::recursive);
+    Device d(f, "reader");
+    Secret key;
+    REQUIRE(pm_secret_key_parse(Pass(line), key.out()) == PM_OK);
+    d.open(key, "only-a-test-password");
+    d.sync();
+    List list;
+    REQUIRE(pm_vault_list(d.vault, list.out()) == PM_OK);
+    REQUIRE(pm_list_count(list) == 1);
+    pm_summary s{};
+    REQUIRE(pm_list_get(list, 0, &s) == PM_OK);
+    CHECK(text(s.title) == "Folder login");
 }

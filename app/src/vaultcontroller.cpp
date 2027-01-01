@@ -23,6 +23,8 @@
 
 #ifdef Q_OS_IOS
 QString sharedFolderOnIos(); // platform_ios.mm
+std::shared_ptr<DocumentTree> openFolderOnAndroid(const QString& address); // platform_android.cpp
+QString keepFolderOnAndroid(const QString& address);
 #endif
 
 using namespace Qt::StringLiterals;
@@ -69,9 +71,10 @@ QString toSavedFolder(const QString& folder)
     const QString root = VaultController::vaultsFolder() + u'/';
     return folder.startsWith(root) ? folder.mid(root.size()) : folder;
 }
+bool isDocumentFolder(const QString& folder) { return folder.startsWith("content://"_L1); } // chosen in Android's picker
 QString fromSavedFolder(const QString& saved)
 {
-    if (saved.isEmpty() || saved == "onedrive:"_L1 || QDir::isAbsolutePath(saved))
+    if (saved.isEmpty() || saved == "onedrive:"_L1 || isDocumentFolder(saved) || QDir::isAbsolutePath(saved))
         return saved;
     return VaultController::vaultsFolder() + u'/' + saved;
 }
@@ -245,8 +248,18 @@ std::function<pm_status(pm_storage**)> VaultController::storageFor(const QString
 {
     if (folder == u"onedrive:")
         return [drive = oneDrive_](pm_storage** out) { return drive->createStorage(out); };
+    if (isDocumentFolder(folder))
+        return [folder](pm_storage** out) { return createDocumentStorage(openDocuments ? openDocuments(folder) : nullptr, out); };
     return [folder](pm_storage** out) { return pm_storage_open_folder(Text(folder), out); };
 }
+
+#ifdef Q_OS_ANDROID
+std::function<std::shared_ptr<DocumentTree>(QString)> VaultController::openDocuments = openFolderOnAndroid;
+std::function<QString(QString)> VaultController::keepDocuments = keepFolderOnAndroid;
+#else
+std::function<std::shared_ptr<DocumentTree>(QString)> VaultController::openDocuments;
+std::function<QString(QString)> VaultController::keepDocuments;
+#endif
 
 QString VaultController::vaultsFolder()
 {
@@ -263,7 +276,7 @@ QByteArray VaultController::fillList()
     std::ranges::stable_partition(list, [main = mainVault()](const Known& k) { return k.data == main; });
     QJsonArray out;
     for (const Known& k : std::as_const(list))
-        if (const QString folder = toSavedFolder(k.folder); folder != u"onedrive:" && !QDir::isAbsolutePath(folder))
+        if (const QString folder = toSavedFolder(k.folder); folder != u"onedrive:" && !isDocumentFolder(folder) && !QDir::isAbsolutePath(folder))
             out << QJsonObject{{u"data"_s, k.data}, {u"name"_s, k.name}, {u"folder"_s, folder}};
     return QJsonDocument(out).toJson(QJsonDocument::Compact);
 }
@@ -732,8 +745,11 @@ void VaultController::addExistingVault(const QUrl& url, const QString& password,
     if (!canAddVault())
         return setError(tr("You can have up to %1 vaults.").arg(maxVaults));
     const bool onedrive = url.scheme() == u"onedrive" && oneDriveReady_;
-    const QString folder = onedrive ? u"onedrive:"_s : QDir::cleanPath(url.toLocalFile());
-    if (folder.isEmpty() || (!onedrive && !QDir(folder).exists()))
+    const bool documents = url.scheme() == u"content" && keepDocuments;
+    const QString folder = onedrive ? u"onedrive:"_s : documents ? keepDocuments(url.toString(QUrl::FullyEncoded)) : QDir::cleanPath(url.toLocalFile());
+    if (documents && folder.isEmpty())
+        return setError(tr("Android doesn't allow changes in that folder. Choose another one."));
+    if (folder.isEmpty() || (!onedrive && !documents && !QDir(folder).exists()))
         return setError(tr("Choose the folder that has the vault."));
     const auto list = known();
     if (std::ranges::find(list, folder, &Known::folder) != list.end())

@@ -81,6 +81,64 @@ std::unique_ptr<VaultController> make() { return std::make_unique<VaultControlle
 
 const QString password = u"correct horse battery"_s;
 
+// What Android's picker gives access to.
+struct TestDocuments : DocumentTree {
+    struct File { QString folder, name; bool isFolder; QByteArray data; qint64 modified; };
+    QMap<QString, File> files;
+    bool reachable = true, entriesReachable = true, hasTimes = true, renames = false;
+    int writesUntilCut = -1; // that write stops halfway, as if the app was ended
+    int next = 0, writes = 0;
+
+    QString add(const QString& folder, const QString& name, bool isFolder, const QByteArray& data = {})
+    {
+        const QString id = u"id%1"_s.arg(++next);
+        files.insert(id, {folder, name, isFolder, data, next});
+        return id;
+    }
+    void copyFrom(const QDir& dir, const QString& folder = {})
+    {
+        for (const auto& i : dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
+            QFile f(i.filePath());
+            const QString id = add(folder, i.fileName(), i.isDir(), !i.isDir() && f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray());
+            if (i.isDir())
+                copyFrom(QDir(i.filePath()), id);
+        }
+    }
+    QString find(const QString& name) const
+    {
+        for (auto it = files.begin(); it != files.end(); ++it)
+            if (it->name == name) return it.key();
+        return {};
+    }
+    std::optional<QList<Item>> list(const QString& folder) override
+    {
+        if (!reachable || (!entriesReachable && !folder.isEmpty())) return {};
+        QList<Item> out;
+        for (auto it = files.begin(); it != files.end(); ++it)
+            if (it->folder == folder) out << Item{it.key(), it->name, it->isFolder, it->data.size(), hasTimes ? it->modified : 0};
+        return out;
+    }
+    std::optional<QByteArray> read(const QString& id) override
+    {
+        return reachable && files.contains(id) ? std::optional(files[id].data) : std::nullopt;
+    }
+    bool write(const QString& id, const QByteArray& data) override
+    {
+        if (!reachable || !files.contains(id) || writesUntilCut == 0) return false;
+        ++writes;
+        const bool cut = writesUntilCut > 0 && --writesUntilCut == 0;
+        files[id].data = cut ? data.first(data.size() / 2) : data;
+        files[id].modified = ++next;
+        return !cut;
+    }
+    QString create(const QString& folder, const QString& name, bool isFolder) override
+    {
+        return !reachable || writesUntilCut == 0 ? QString() : add(folder, renames ? name + u" (1)"_s : name, isFolder);
+    }
+    bool remove(const QString& id) override { return writesUntilCut != 0 && files.remove(id) > 0; }
+};
+pm_str str(const QByteArray& s) { return {s.constData(), static_cast<size_t>(s.size())}; }
+
 }
 
 class AppTest : public QObject {
@@ -699,6 +757,154 @@ private Q_SLOTS:
         QVERIFY(QFile::exists(home() + u"/vault.meta"_s)); // the failed attempt removed nothing
         QVERIFY(c->foundVaults().isEmpty());
         QCOMPARE(c->vaults().at(0).toMap().value(u"name"_s).toString(), u"Home"_s);
+    }
+
+    // A vault in a folder that Android only gives access to as documents.
+    void documentFolder()
+    {
+        const auto settings = [] {
+            QVariantMap all;
+            QSettings s;
+            for (const QString& k : s.allKeys()) all.insert(k, s.value(k));
+            return all;
+        }();
+        const auto secrets = wallet;
+        QSettings().clear();
+        wallet.clear();
+        auto docs = std::make_shared<TestDocuments>();
+        docs->copyFrom(QDir(home()));
+        const QString address = u"content://files/tree/primary%3ADocuments%2FHome"_s;
+        VaultController::openDocuments = [&](const QString& a) { return a == address ? docs : nullptr; };
+        VaultController::keepDocuments = [](const QString&) { return QString(); };
+        const auto entries = [&] {
+            int n = 0;
+            for (const auto& f : std::as_const(docs->files)) n += !f.isFolder && !f.folder.isEmpty();
+            return n;
+        };
+        {
+            auto c = make();
+            c->addExistingVault(QUrl(address), password, key_);
+            QVERIFY(!c->error().isEmpty() && !c->isBusy()); // without permission to write
+            VaultController::keepDocuments = [](const QString& a) { return a; };
+            c->addExistingVault(QUrl(address), password, key_);
+            QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+            QTRY_COMPARE_WITH_TIMEOUT(c->entries()->rowCount(), 1, 20000);
+            idle(*c);
+            const int before = entries();
+            std::unique_ptr<EntryEditor> e(c->newEntry());
+            e->setTitle(u"From the phone"_s);
+            QVERIFY(e->save());
+            QTRY_COMPARE_WITH_TIMEOUT(entries(), before + 1, 20000);
+            idle(*c);
+        }
+        QVERIFY(!VaultController::fillList().contains("content:"));
+        // After a restart, and with another device's change.
+        {
+            auto c = make();
+            QCOMPARE(c->status(), VaultController::Locked);
+            c->unlock(password);
+            QTRY_COMPARE_WITH_TIMEOUT(c->entries()->rowCount(), 2, 20000);
+            idle(*c);
+            docs->reachable = false;
+            c->sync();
+            QTRY_VERIFY_WITH_TIMEOUT(!c->error().isEmpty(), 20000);
+            QCOMPARE(c->entries()->rowCount(), 2); // the copy on this device still works
+            docs->reachable = true;
+            idle(*c);
+        }
+        VaultController::openDocuments = nullptr;
+        VaultController::keepDocuments = nullptr;
+        QSettings s;
+        s.clear();
+        for (auto it = settings.begin(); it != settings.end(); ++it) s.setValue(it.key(), it.value());
+        wallet = secrets;
+    }
+
+    // The same through the library's own functions, to look at each failure.
+    void documentFailures()
+    {
+        QTemporaryDir dir;
+        auto docs = std::make_shared<TestDocuments>();
+        pmx::Storage storage;
+        QCOMPARE(createDocumentStorage(nullptr, pmx::out(storage)), PM_ERR_STORAGE);
+        QCOMPARE(createDocumentStorage(docs, pmx::out(storage)), PM_OK);
+        const auto config = [&](const QByteArray& data) { return pm_config{sizeof(pm_config), str(data), {nullptr, 0}}; };
+        const QByteArray one = dir.filePath(u"one"_s).toUtf8(), two = dir.filePath(u"two"_s).toUtf8();
+        pmx::Secret pw, key;
+        const QByteArray text = "a test password";
+        QCOMPARE(pm_secret_create({reinterpret_cast<const uint8_t*>(text.constData()), size_t(text.size())}, pmx::out(pw)), PM_OK);
+        pmx::Vault vault, other;
+        const pm_config first = config(one), second = config(two);
+        docs->renames = true; // "vault.meta (1)" would never be found again
+        QVERIFY(pm_vault_create(&first, storage.get(), str("Docs"), pw.get(), pmx::out(key), pmx::out(vault)) != PM_OK);
+        QVERIFY(docs->files.isEmpty());
+        docs->renames = false;
+        QVERIFY(QDir(QString::fromUtf8(one)).removeRecursively());
+        QCOMPARE(pm_vault_open(&second, storage.get(), pmx::out(other)), PM_ERR_NOT_FOUND);
+        QCOMPARE(pm_vault_create(&first, storage.get(), str("Docs"), pw.get(), pmx::out(key), pmx::out(vault)), PM_OK);
+        QCOMPARE(pm_vault_open(&second, storage.get(), pmx::out(other)), PM_OK);
+        QCOMPARE(pm_vault_unlock(other.get(), pw.get(), key.get()), PM_OK);
+        const auto sync = [](pmx::Vault& v, size_t* warnings = nullptr) {
+            pm_changes* changes = nullptr;
+            const pm_status status = pm_vault_sync(v.get(), &changes);
+            if (warnings) *warnings = changes ? pm_changes_warning_count(changes) : 0;
+            pm_changes_free(changes);
+            return status;
+        };
+        const auto name = [](pmx::Vault& v) {
+            pmx::Secret s;
+            pm_vault_get_name(v.get(), pmx::out(s));
+            return pmx::toQString(s.get());
+        };
+
+        // vault.meta is always whole, or can be repaired, wherever a write is cut off.
+        for (int cut = 1; cut <= 2; ++cut) {
+            const QByteArray wanted = "Name " + QByteArray::number(cut);
+            QCOMPARE(pm_vault_set_name(vault.get(), str(wanted)), PM_OK);
+            docs->writesUntilCut = cut; // the copy, and then the file itself
+            QVERIFY(sync(vault) != PM_OK);
+            docs->writesUntilCut = -1;
+            QCOMPARE(sync(other), PM_OK);
+            if (cut == 2)
+                QCOMPARE(name(other), QString::fromUtf8(wanted)); // from the copy
+            QCOMPARE(sync(vault), PM_OK);
+            QCOMPARE(sync(other), PM_OK);
+            QCOMPARE(name(other), QString::fromUtf8(wanted));
+            QVERIFY(docs->find(u"vault.meta.new"_s).isEmpty());
+        }
+
+        pmx::Entry e;
+        QCOMPARE(pm_entry_new(vault.get(), str("login"), pmx::out(e)), PM_OK);
+        QCOMPARE(pm_entry_set_title(e.get(), str("Zebra")), PM_OK);
+        QCOMPARE(pm_entry_save(e.get()), PM_OK);
+        docs->writesUntilCut = 1;
+        QVERIFY(sync(vault) != PM_OK);
+        docs->writesUntilCut = -1;
+        QCOMPARE(sync(vault), PM_OK);
+        QCOMPARE(sync(other), PM_OK);
+
+        // A folder that can't be listed right now isn't an empty one.
+        size_t warnings = 0;
+        docs->entriesReachable = false;
+        QCOMPARE(sync(other), PM_ERR_OFFLINE);
+        docs->entriesReachable = true;
+        const int writes = docs->writes;
+        QCOMPARE(sync(other, &warnings), PM_OK);
+        QCOMPARE(warnings, size_t(0));
+        QCOMPARE(docs->writes, writes);
+
+        // Without times, changes of the same size are still noticed.
+        docs->hasTimes = false;
+        QCOMPARE(pm_entry_set_title(e.get(), str("Horse")), PM_OK);
+        QCOMPARE(pm_entry_save(e.get()), PM_OK);
+        QCOMPARE(sync(vault), PM_OK);
+        QCOMPARE(sync(other), PM_OK);
+        pmx::List list;
+        QCOMPARE(pm_vault_list(other.get(), pmx::out(list)), PM_OK);
+        pm_summary summary{};
+        QCOMPARE(pm_list_count(list.get()), size_t(1));
+        QCOMPARE(pm_list_get(list.get(), 0, &summary), PM_OK);
+        QCOMPARE(pmx::toQString(summary.title), u"Horse"_s);
     }
 
     void savedFolders()

@@ -95,7 +95,8 @@ Kirigami.ScrollablePage {
                     Layout.fillWidth: true
                     readOnly: true
                     Accessible.name: qsTr("Folder")
-                    text: decodeURIComponent(page.folder.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, ""))
+                    // Android's address ends with the folder's path, after a colon.
+                    text: decodeURIComponent(page.folder.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, "")).replace(/^content:.*[:\/](?=.)/, "")
                     placeholderText: qsTr("A folder that syncs, such as Nextcloud")
                 }
                 Controls.Button {
