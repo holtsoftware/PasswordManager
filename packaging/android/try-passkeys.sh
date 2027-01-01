@@ -14,6 +14,17 @@ wait_for() { # what the test browser has to say
     return 1
 }
 
+ours() { adb shell dumpsys activity activities | grep -i "ResumedActivity" | grep -q PasskeyActivity; }
+through() { # Android's own windows, until ours is there: an introduction at first, and then the choice. <name of the pictures>
+    for step in 1 2 3 4 5 6; do
+        ours && return 0
+        shot "$1-$step"
+        for button in =Continue =Create "=Sign in"; do $ui "$button" 1 && break; done
+        sleep 4
+    done
+    ours
+}
+
 adb install -r "$2" || fail "The test browser can't be installed"
 adb shell settings put secure credential_service "$app/$app.PasskeyService"
 adb shell settings put secure credential_service_primary "$app/$app.PasskeyService"
@@ -29,19 +40,17 @@ adb shell am start -W -n test.passkey/.Site
 sleep 3
 $ui Register || fail "The test browser doesn't show"
 sleep 5
-shot create
-for button in Create Continue; do $ui "$button" 4 && break; done # Android's own window
-sleep 4
+through create || fail "Android didn't open our window to create a passkey"
+sleep 2
 shot create-ours
 finger
 wait_for registered || fail "No passkey was created"
 shot created
 
-$ui "Sign in" || fail "The test browser is gone"
+$ui "=Sign in" || fail "The test browser is gone"
 sleep 5
-shot get
-for button in "Sign in" Continue eve; do $ui "$button" 4 && break; done
-sleep 4
+through get || fail "Android didn't open our window to sign in"
+sleep 2
 shot get-ours
 finger
 wait_for "signed in" || fail "Signing in didn't work"
@@ -50,11 +59,11 @@ shot signed-in
 # The same request from an app that the website doesn't know. It must get nothing, whatever the user taps.
 $ui "Sneak in" || fail "The test browser is gone"
 sleep 5
-for button in "Sign in" Continue eve; do $ui "$button" 4 && break; done
+through sneak || fail "Android didn't open our window for the other app"
 sleep 12 # the website is asked
 shot refused
 finger
-$ui Close 10 || fail "The app wasn't told apart from a browser"
+$ui =Close 10 || fail "The app wasn't told apart from a browser"
 wait_for "sneak get error" || fail "The other app didn't hear that it was refused"
 said | grep SNEAKED && fail "An app that the website doesn't know got a passkey"
 adb logcat -d > "$out/passkey-log.txt"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Taps something on a connected Android device by its text. Usage: ui.py <text> [<seconds to wait>]
-Exactly this text comes first, then a field with it ("Secret key, PM1-..."), and then anything that contains it."""
+Exactly this text comes first, then a field with it ("Secret key, PM1-..."), and then anything that contains it.
+"=<text>" is only exactly this text."""
 import re
 import subprocess
 import sys
@@ -13,6 +14,8 @@ def adb(*args):
 
 
 wanted = sys.argv[1].lower()
+exact = wanted.startswith("=")
+wanted = wanted.removeprefix("=")
 end = time.time() + float(sys.argv[2] if len(sys.argv) > 2 else 15)
 seen = set()
 width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
@@ -26,7 +29,7 @@ while True:
     texts = [(node, text) for node in nodes for text in (node.get("text"), node.get("content-desc")) if text]
     seen.update(text for _, text in texts)
     # "Add" is a button, but also in "Choose Add to save...". "Secret key:" is only the label.
-    for matches in (lambda text: text == wanted, lambda text: text.startswith(wanted + ", "), lambda text: wanted in text):
+    for matches in (lambda text: text == wanted, lambda text: text.startswith(wanted + ", "), lambda text: wanted in text)[:1 if exact else 3]:
         for node, text in texts:
             if matches(text.lower()):
                 x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
