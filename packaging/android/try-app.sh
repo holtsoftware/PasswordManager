@@ -89,31 +89,60 @@ if [ $# -ge 3 ]; then # fill in a login in another app
 
     # Log in with an account that the vault doesn't have, save it, and have it filled in.
     login_again() { adb shell am force-stop test.login; adb logcat -d >> "$out/log-before-saving.txt"; adb logcat -c; adb shell am start -W -n test.login/.Login; sleep 3; }
-    login_again
-    type_in 540 600 mallory
-    type_in 540 760 new-secret-1
-    sleep 1
-    shot save-typed
-    tap 540 976
+    type_login() { # <user> <password> <name of the pictures>: logs in, and agrees to save it
+        login_again
+        type_in 540 600 "$1"
+        type_in 540 760 "$2"
+        tap 540 976
+        sleep 3
+        shot "$3-question"
+        $ui =Save 10 || { echo "Android didn't offer to save the login"; failed=1; }
+        sleep 3
+        shot "$3-done"
+    }
+    check_login() { # <user> <password> <name of the picture>: has it filled in
+        login_again
+        tap 540 760
+        sleep 3
+        tap 300 920
+        sleep 4
+        type_in 540 1040 "$1"
+        shot "$3-found"
+        tap 540 1160
+        sleep 3
+        tap 540 976
+        sleep 1
+        adb logcat -d -s TestLogin:I | tail -1 | grep "user=$1 password=$2" || {
+            echo "The saved login wasn't filled in"
+            failed=1
+            grep -hE "PasswordManagerTest|SaveActivity|Background activity" "$out/log-before-saving.txt" | cut -c1-300 | tail -40
+        }
+    }
+    type_login mallory new-secret-1 save
+    check_login mallory new-secret-1 save
+
+    # The same while the vault is locked: it has to wait until the vault is open.
+    adb shell input keyevent SLEEP
     sleep 3
-    shot save-question
-    $ui =Save 10 || { echo "Android didn't offer to save the login"; failed=1; }
-    sleep 2
-    shot save-done
+    adb shell input keyevent WAKEUP
+    adb shell wm dismiss-keyguard
+    sleep 3
+    type_login trent new-secret-2 later
+    adb logcat -d | grep -q "PasswordManagerTest: save: window" && echo "Android let the window open" || echo "Android blocked the window"
+    adb shell am start -W -n $app/org.qtproject.qt.android.bindings.QtActivity
     sleep 4
-    login_again
-    tap 540 760
-    sleep 3
-    tap 300 920
-    sleep 4
-    type_in 540 1040 test
-    shot save-found
-    tap 540 1160
-    sleep 3
-    tap 540 976
+    $ui "Master password" 10 || failed=1
     sleep 1
-    shot save-filled
-    adb logcat -d -s TestLogin:I | tail -1 | grep "user=mallory password=new-secret-1" || { echo "The saved login wasn't filled in"; failed=1; cat "$2/log-before-saving.txt" | grep -E "PasswordManagerTest|SaveActivity|AutofillS|AutofillManagerS|Background activity" | cut -c1-300 | tail -60; }
+    adb shell input text only-a-test-password
+    adb shell input keyevent ENTER
+    sleep 15
+    shot later-unlocked
+    check_login trent new-secret-2 later
+    adb shell input keyevent SLEEP # leaves it locked for the next test
+    sleep 3
+    adb shell input keyevent WAKEUP
+    adb shell wm dismiss-keyguard
+    sleep 3
 fi
 adb logcat -d > "$2/log-last.txt"
 cat "$2/log-before-saving.txt" "$2/log-last.txt" > "$2/log.txt" 2>/dev/null

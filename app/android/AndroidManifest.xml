@@ -52,6 +52,8 @@
             android:theme="@android:style/Theme.DeviceDefault.Light.Dialog" />
         <activity
             android:name=".SaveActivity"
+            android:taskAffinity=""
+            android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.Light.Dialog" />

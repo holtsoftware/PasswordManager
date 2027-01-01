@@ -104,12 +104,22 @@ public final class VaultAutofillService extends AutofillService {
             callback.onFailure(getString(R.string.save_unclear));
             return;
         }
-        // The password stays in this process, so it isn't in the intent.
-        SaveActivity.Login login = new SaveActivity.Login(state.getString(FillActivity.APP), state.getString(FillActivity.ORIGIN),
+        Saving.Login login = new Saving.Login(state.getString(FillActivity.APP), state.getString(FillActivity.ORIGIN),
             usernames.isEmpty() ? "" : usernames.get(0), password);
-        Intent intent = new Intent(this, SaveActivity.class).putExtra(SaveActivity.NUMBER, SaveActivity.keep(login));
-        PendingIntent open = PendingIntent.getActivity(this, ++lastRequest, intent, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        callback.onSuccess(open.getIntentSender());
+        Saving.start(this, login, () -> openWindow(callback), callback::onSuccess);
+    }
+
+    private void openWindow(SaveCallback callback) {
+        Intent intent = SaveActivity.intent(this);
+        if (Build.VERSION.SDK_INT != 34) {
+            PendingIntent open = PendingIntent.getActivity(this, ++lastRequest, intent, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            callback.onSuccess(open.getIntentSender());
+            return;
+        }
+        // Android 14 lets the other app open it, and then blocks that, as it forgets to allow it. This service may be
+        // allowed to. If not, the login waits in Saving until the app is opened.
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        callback.onSuccess();
     }
 
     /** Android then asks the user, once the form is sent, unless what is in it was filled in by us. */

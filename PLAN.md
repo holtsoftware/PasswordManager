@@ -266,6 +266,7 @@ history   older versions of the entry                          layer 2, AES-256-
 - On Android, a login that the user types in another app or browser can be saved. If the vault has another
   password for that user and website, the app asks before changing it. A login typed in an app other than
   a known browser always becomes a new item, as any app can choose its name.
+  If the vault is locked, the login waits in memory for up to 10 minutes until it is unlocked.
 - On Android, only known browsers are believed about which website they show. In other apps, the user
   searches for the login and is told which app will get it.
 

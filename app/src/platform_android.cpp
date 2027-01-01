@@ -6,6 +6,7 @@
 
 #include <BreezeIcons>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFile>
 #include <QHash>
@@ -201,14 +202,14 @@ void JNICALL onGet(JNIEnv*, jclass, jint request, jstring entry, jstring origin)
     }, Qt::QueuedConnection);
 }
 
-constexpr const char* saveActivity = "io/github/holtsoftware/passwordmanager/SaveActivity";
+constexpr const char* savingClass = "io/github/holtsoftware/passwordmanager/Saving";
 
 void JNICALL onCompare(JNIEnv*, jclass, jint request, jstring origin, jstring name, jstring username, jstring password)
 {
     QMetaObject::invokeMethod(qApp, [request, origin = toQt(origin), name = toQt(name), username = toQt(username), password = toQt(password)] {
         const bool unlocked = fillFrom && fillFrom->status() == VaultController::Unlocked;
         const QVariantMap found = unlocked ? fillFrom->compareLogin(origin, name, username, password) : QVariantMap{{u"state"_s, u"locked"_s}};
-        QJniObject::callStaticMethod<void>(saveActivity, "compared", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", request,
+        QJniObject::callStaticMethod<void>(savingClass, "compared", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", request,
                                            QJniObject::fromString(found[u"state"_s].toString()).object<jstring>(),
                                            QJniObject::fromString(found[u"entry"_s].toString()).object<jstring>(),
                                            QJniObject::fromString(found[u"title"_s].toString()).object<jstring>());
@@ -220,7 +221,7 @@ void JNICALL onSave(JNIEnv*, jclass, jint request, jstring origin, jstring name,
     QMetaObject::invokeMethod(qApp, [request, origin = toQt(origin), name = toQt(name), username = toQt(username), password = toQt(password),
                                      entry = toQt(entry)] {
         const jboolean ok = fillFrom && fillFrom->saveLogin(origin, name, username, password, entry);
-        QJniObject::callStaticMethod<void>(saveActivity, "saved", "(IZ)V", request, ok);
+        QJniObject::callStaticMethod<void>(savingClass, "saved", "(IZ)V", request, ok);
     }, Qt::QueuedConnection);
 }
 
@@ -400,7 +401,7 @@ void setUpAutofill(VaultController* vault)
         {const_cast<char*>("find"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onFind)},
         {const_cast<char*>("get"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onGet)},
     });
-    env.registerNativeMethods(saveActivity, {
+    env.registerNativeMethods(savingClass, {
         {const_cast<char*>("compare"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onCompare)},
         {const_cast<char*>("save"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onSave)},
     });
@@ -410,6 +411,13 @@ void setUpAutofill(VaultController* vault)
         {const_cast<char*>("forget"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(onPasskeyForget)},
     });
     QJniObject::setStaticField<jboolean>(device, "ready", JNI_TRUE);
+    // A login that was typed in another app may wait for this.
+    const auto ready = [vault] {
+        if (vault->status() == VaultController::Unlocked && qGuiApp->applicationState() == Qt::ApplicationActive)
+            QJniObject::callStaticMethod<void>(savingClass, "appReady", "(Landroid/content/Context;)V", context().object());
+    };
+    QObject::connect(vault, &VaultController::statusChanged, vault, ready);
+    QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, vault, ready);
 }
 
 std::function<void()> fillSettings()
