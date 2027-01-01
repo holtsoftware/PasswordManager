@@ -42,6 +42,7 @@ final class Walkthrough: XCTestCase {
         let tip = keyboard.buttons["Continue"] // shown the first time a keyboard is used
         if tip.exists && tip.isHittable { tip.tap() }
         // The keys can't be tapped until the keyboard has finished sliding in.
+        sleep(2)
         let end = Date().addingTimeInterval(10)
         while !keysOnScreen && Date() < end { usleep(500_000) }
         tapsKeys = keysOnScreen
@@ -62,8 +63,9 @@ final class Walkthrough: XCTestCase {
             app.typeKey(.return, modifierFlags: [])
         }
         sleep(1)
-        let end = Date().addingTimeInterval(tapsKeys ? 30 : 2)
-        while keysOnScreen && Date() < end { usleep(500_000) }
+        // Not isHittable: that fails the test if the key goes away while it looks.
+        let end = Date().addingTimeInterval(tapsKeys ? 10 : 2)
+        while app.keyboards.firstMatch.exists && Date() < end { usleep(500_000) }
         sleep(1)
     }
     func showFace(matching: Bool) {
