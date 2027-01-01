@@ -7,4 +7,19 @@
     <string name="fill_search">Search</string>
     <string name="fill_locked">The vault is locked. Unlock it in the app, then come back here.</string>
     <string name="fill_open">Open Password Manager</string>
+    <string name="passkey_unlock">Unlock Password Manager</string>
+    <string name="passkey_account">Password Manager</string>
+    <string name="passkey_checking">Checking the website…</string>
+    <string name="passkey_get">Sign in to %1$s with your passkey?</string>
+    <string name="passkey_create">Save a passkey for %1$s?</string>
+    <string name="passkey_asks">%1$s asks for this.</string>
+    <string name="passkey_continue">Continue</string>
+    <string name="passkey_close">Close</string>
+    <string name="passkey_refused">%1$s can\'t use passkeys of %2$s, because that website doesn\'t list it as its app, or couldn\'t be reached.</string>
+    <string name="passkey_untrusted">%1$s says that it is a browser, but it isn\'t one that Password Manager trusts.</string>
+    <string name="passkey_exists">The vault already has a passkey for this account.</string>
+    <string name="passkey_none">The vault has no passkey for this.</string>
+    <string name="passkey_invalid">This request for a passkey isn\'t valid.</string>
+    <string name="passkey_no_lock">This website wants to be sure that it is you. Set up a screen lock in Android\'s settings first.</string>
+    <string name="passkey_failed">That didn\'t work.</string>
 </resources>

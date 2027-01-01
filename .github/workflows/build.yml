@@ -205,7 +205,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: packaging/android/build-login-app.sh "$PWD/login-test.apk"
+      - run: packaging/android/build-test-app.sh login-app "$PWD/login-test.apk" && packaging/android/build-test-app.sh passkey-app "$PWD/passkey-test.apk"
         if: matrix.arch == 'x86_64'
       - name: Start it in the emulator
         if: matrix.arch == 'x86_64'
@@ -219,6 +219,7 @@ jobs:
           script: |
             packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots login-test.apk
             packaging/android/try-fingerprint.sh android-screenshots
+            packaging/android/try-passkeys.sh android-screenshots passkey-test.apk
             packaging/android/try-folder.sh android-screenshots
       - uses: actions/upload-artifact@v7
         if: always()

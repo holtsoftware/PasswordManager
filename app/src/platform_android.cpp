@@ -1,6 +1,7 @@
 #include "documentstorage.h"
 #include "platform.h"
 #include "recoverysheet.h"
+#include "systempasskeys.h"
 #include "vaultcontroller.h"
 
 #include <BreezeIcons>
@@ -11,12 +12,14 @@
 #include <QIcon>
 #include <QJniEnvironment>
 #include <QJniObject>
+#include <QNetworkAccessManager>
 #include <QPointer>
 #include <QQuickStyle>
 #include <QSaveFile>
 #include <QSslSocket>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUrl>
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
@@ -202,6 +205,97 @@ void JNICALL onGet(JNIEnv*, jclass, jint request, jstring entry, jstring origin)
 
 namespace {
 
+constexpr const char* passkeysClass = "io/github/holtsoftware/passwordmanager/Passkeys";
+
+// Requests for a passkey that were checked and wait for the user's answer. Only used on the app's own thread.
+struct PasskeyRequestFromAndroid {
+    bool creating;
+    QByteArray json;
+    PasskeyCaller caller;
+};
+QHash<jint, PasskeyRequestFromAndroid> passkeyRequests;
+
+void sendQuestion(jint request, const PasskeyQuestion& q, bool refused = false)
+{
+    QStringList entries, titles, usernames;
+    for (const auto& e : q.entries) {
+        const QVariantMap m = e.toMap();
+        entries << m[u"entry"_s].toString();
+        titles << m[u"title"_s].toString();
+        usernames << m[u"username"_s].toString();
+    }
+    const QJniObject site = QJniObject::fromString(q.site), user = QJniObject::fromString(q.user);
+    const QJniObject a = toJava(entries), b = toJava(titles), c = toJava(usernames);
+    QJniObject::callStaticMethod<void>(passkeysClass, "found",
+        "(IILjava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V", request,
+        static_cast<jint>(refused ? PasskeyQuestion::NotFound + 1 : q.problem), site.object<jstring>(), user.object<jstring>(),
+        static_cast<jboolean>(q.mustVerify), a.object<jobjectArray>(), b.object<jobjectArray>(), c.object<jobjectArray>());
+}
+
+// These are called by Passkeys.java, on Android's main thread.
+void JNICALL onPasskeyFind(JNIEnv* env, jclass, jint request, jboolean creating, jstring json, jstring origin, jbyteArray hash, jstring app,
+                           jobjectArray certificates)
+{
+    QList<QByteArray> keys;
+    for (jsize i = 0; certificates && i < env->GetArrayLength(certificates); ++i) {
+        const auto key = static_cast<jbyteArray>(env->GetObjectArrayElement(certificates, i));
+        keys << fromJava(key);
+        env->DeleteLocalRef(key);
+    }
+    PasskeyRequestFromAndroid r{creating == JNI_TRUE, toQt(json).toUtf8(), {origin ? toQt(origin) : QString(), false, fromJava(hash)}};
+    QMetaObject::invokeMethod(qApp, [request, r, keys, app = app ? toQt(app) : QString()]() mutable {
+        const QString site = passkeySite(r.creating, r.json);
+        const auto check = [request](const PasskeyRequestFromAndroid& checked) {
+            const PasskeyQuestion q = askPasskey(fillFrom, checked.creating, checked.json, checked.caller);
+            if (q.problem == PasskeyQuestion::None)
+                passkeyRequests.insert(request, checked);
+            sendQuestion(request, q);
+        };
+        if (!r.caller.origin.isEmpty())
+            return check(r);
+        if (app.isEmpty()) { // only what there is, for Android's own list. Not kept, so it can't be answered.
+            r.caller.origin = u"https://"_s + site;
+            return sendQuestion(request, askPasskey(fillFrom, r.creating, r.json, r.caller));
+        }
+        // Before the website is asked, so that nobody learns about requests that come to nothing anyway.
+        r.caller = {keys.size() == 1 ? appOrigin(keys.first()) : QString(), true, {}};
+        const PasskeyQuestion q = askPasskey(fillFrom, r.creating, r.json, r.caller);
+        const QUrl list = assetLinksAddress(site);
+        if (q.problem != PasskeyQuestion::None || list.isEmpty())
+            return sendQuestion(request, q, q.problem == PasskeyQuestion::None);
+        static QPointer<QNetworkAccessManager> network;
+        if (!network)
+            network = new QNetworkAccessManager(qApp);
+        appMayGetLogins(network, list, app, keys, [request, r, q, check](bool allowed) {
+            if (allowed)
+                check(r);
+            else
+                sendQuestion(request, q, true);
+        });
+    }, Qt::QueuedConnection);
+}
+
+void JNICALL onPasskeyAnswer(JNIEnv*, jclass, jint request, jstring entry, jboolean verified)
+{
+    QMetaObject::invokeMethod(qApp, [request, entry = toQt(entry), verified = verified == JNI_TRUE] {
+        QByteArray answer;
+        if (const auto r = passkeyRequests.constFind(request); r != passkeyRequests.constEnd())
+            answer = answerPasskey(fillFrom, r->creating, r->json, r->caller, entry, verified);
+        passkeyRequests.remove(request);
+        QJniObject::callStaticMethod<void>(passkeysClass, "made", "(ILjava/lang/String;)V", request,
+                                           QJniObject::fromString(QString::fromUtf8(answer)).object<jstring>());
+    }, Qt::QueuedConnection);
+}
+
+void JNICALL onPasskeyForget(JNIEnv*, jclass, jint request)
+{
+    QMetaObject::invokeMethod(qApp, [request] { passkeyRequests.remove(request); }, Qt::QueuedConnection);
+}
+
+}
+
+namespace {
+
 constexpr const char* folderClass = "io/github/holtsoftware/passwordmanager/Folder";
 
 // Used in the background, where the calls may take as long as they need.
@@ -282,6 +376,11 @@ void setUpAutofill(VaultController* vault)
     env.registerNativeMethods(fillActivity, {
         {const_cast<char*>("find"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onFind)},
         {const_cast<char*>("get"), const_cast<char*>("(ILjava/lang/String;Ljava/lang/String;)V"), reinterpret_cast<void*>(onGet)},
+    });
+    env.registerNativeMethods(passkeysClass, {
+        {const_cast<char*>("find"), const_cast<char*>("(IZLjava/lang/String;Ljava/lang/String;[BLjava/lang/String;[[B)V"), reinterpret_cast<void*>(onPasskeyFind)},
+        {const_cast<char*>("answer"), const_cast<char*>("(ILjava/lang/String;Z)V"), reinterpret_cast<void*>(onPasskeyAnswer)},
+        {const_cast<char*>("forget"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(onPasskeyForget)},
     });
     QJniObject::setStaticField<jboolean>(device, "ready", JNI_TRUE);
 }
