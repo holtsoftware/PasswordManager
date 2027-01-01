@@ -1404,6 +1404,11 @@ private Q_SLOTS:
         QTRY_COMPARE(saved(), (QStringList{u"Changed"_s, u"after"_s, u"newpass"_s}));
 
         QTRY_VERIFY(!editing()); // done, once it is saved
+        // The changed username is still above the password.
+        QTRY_VERIFY(item("usernameRow") && item("fieldValue"));
+        const auto top = [&](const char* name) { return item(name)->mapToScene(QPointF()).y(); };
+        QTRY_VERIFY(top("readOnlyValue") < top("usernameRow") && top("usernameRow") < top("fieldValue"));
+        shoot(w, u"view-saved"_s);
         edit();
 
         // Fields can be added, named, moved and removed.

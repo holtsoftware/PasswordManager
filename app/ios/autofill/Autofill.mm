@@ -38,7 +38,7 @@ using namespace Qt::StringLiterals;
     self.view.backgroundColor = UIColor.systemBackgroundColor;
 
     UINavigationBar* bar = [[UINavigationBar alloc] init];
-    UINavigationItem* title = [[UINavigationItem alloc] initWithTitle:@"Passwords"];
+    UINavigationItem* title = [[UINavigationItem alloc] initWithTitle:@"Password Manager"];
     title.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
     bar.items = @[title];
 
@@ -114,7 +114,7 @@ using namespace Qt::StringLiterals;
         NSString* const name = vaults->name().toNSString();
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_password.hidden = self->_unlock.hidden = empty;
-            self->_message.text = empty ? @"There is no vault on this device yet. Open the Passwords app first, and create one." : name;
+            self->_message.text = empty ? @"There is no vault on this device yet. Open the Password Manager app first, and create one." : name;
             self->_face.hidden = !face;
             if (face) {
                 self->_sealed = sealed;
@@ -186,7 +186,7 @@ using namespace Qt::StringLiterals;
         [self setBusy:false];
         if (status != PM_OK) {
             self->_message.text = status == PM_ERR_WRONG_CREDENTIALS ? @"That didn't open the vault. Try your master password."
-                                                                     : @"The vault can't be opened. Open the Passwords app and unlock it there once.";
+                                                                     : @"The vault can't be opened. Open the Password Manager app and unlock it there once.";
             return;
         }
         self->_unlocked = true;

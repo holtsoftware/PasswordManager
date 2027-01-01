@@ -354,23 +354,32 @@ Kirigami.ScrollablePage {
             value: page.editor.vaultName
         }
         // Each username and website has its own row, so that each can be copied.
-        Repeater {
-            model: page.editor.usernames
-            ReadOnlyRow {
-                required property string modelData
-                required property int index
-                Kirigami.FormData.label: index === 0 ? qsTr("Username:") : ""
-                value: modelData
+        // They are in a column because the FormLayout puts rows that are added later below all others.
+        ColumnLayout {
+            visible: !page.editing && page.editor.usernames.length > 0
+            Kirigami.FormData.label: qsTr("Username:")
+            Layout.fillWidth: true
+            Repeater {
+                model: page.editor.usernames
+                ReadOnlyRow {
+                    required property string modelData
+                    objectName: "usernameRow"
+                    value: modelData
+                }
             }
         }
-        Repeater {
-            model: page.editor.urls
-            ReadOnlyRow {
-                required property string modelData
-                required property int index
-                Kirigami.FormData.label: index === 0 ? qsTr("Website:") : ""
-                value: modelData
-                website: true
+        ColumnLayout {
+            visible: !page.editing && page.editor.urls.length > 0
+            Kirigami.FormData.label: qsTr("Website:")
+            Layout.fillWidth: true
+            Repeater {
+                model: page.editor.urls
+                ReadOnlyRow {
+                    required property string modelData
+                    objectName: "urlRow"
+                    value: modelData
+                    website: true
+                }
             }
         }
         ReadOnlyRow {
