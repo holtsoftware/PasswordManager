@@ -2,6 +2,7 @@
 #include "browserbridge.h"
 #include "clipboard.h"
 #include "keyseal.h"
+#include "systempasskeys.h"
 #include "vaultcontroller.h"
 #include "fillvaults.h"
 
@@ -15,6 +16,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
+#include <QNetworkAccessManager>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -1294,6 +1298,137 @@ private Q_SLOTS:
         send(logins);
         QTRY_COMPARE(kind(), u"connect"_s);
         idle(*c);
+    }
+
+    // Passkeys for other apps on Android. The requests are as websites make them.
+    void systemPasskeys()
+    {
+        auto c = make();
+        const QByteArray create = R"({"rp":{"id":"bank.example","name":"Bank"},"user":{"id":"BQ","name":"me","displayName":"Me"},
+            "challenge":"AAEC","pubKeyCredParams":[{"type":"public-key","alg":-257},{"type":"public-key","alg":-7}],
+            "authenticatorSelection":{"userVerification":"required"},"extensions":{"credProps":true}})";
+        const QByteArray get = R"({"rpId":"bank.example","challenge":"AAEC","allowCredentials":[],"userVerification":"preferred"})";
+        const PasskeyCaller browser{u"https://login.bank.example"_s};
+        using Q = PasskeyQuestion;
+        const auto problem = [&](bool creating, const QByteArray& r, const PasskeyCaller& who) { return askPasskey(c.get(), creating, r, who).problem; };
+        QCOMPARE(problem(true, create, browser), Q::Locked);
+        QVERIFY(answerPasskey(c.get(), true, create, browser, {}, true).isEmpty());
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        const int before = c->entries()->rowCount();
+
+        QCOMPARE(passkeySite(true, create), u"bank.example"_s);
+        QCOMPARE(passkeySite(false, get), u"bank.example"_s);
+        const auto q = askPasskey(c.get(), true, create, browser);
+        QCOMPARE(q.problem, Q::None);
+        QVERIFY(q.site == u"bank.example" && q.user == u"me" && q.mustVerify && q.entries.isEmpty());
+        QCOMPARE(problem(false, get, browser), Q::NotFound);
+        QVERIFY(answerPasskey(c.get(), true, create, browser, {}, false).isEmpty()); // the website wanted a fingerprint
+        QCOMPARE(problem(true, create, {u"https://bank.example.evil.net"_s}), Q::Invalid);
+        QCOMPARE(problem(true, QByteArray(create).replace("-7", "-8"), browser), Q::Invalid);
+        QCOMPARE(problem(true, QByteArray(create).replace("bank.example", "co.uk"), {u"https://bank.co.uk"_s}), Q::Invalid);
+        for (const QByteArray bad : {"", "[]", "{}", "{\"rpId\":\"bank.example\"}", "nonsense"})
+            QCOMPARE(problem(false, bad, browser), Q::Invalid);
+
+        const auto parse = [](const QByteArray& json) { return QJsonDocument::fromJson(json).object(); };
+        const QJsonObject made = parse(answerPasskey(c.get(), true, create, browser, {}, true));
+        const QString id = made[u"id"_s].toString();
+        QVERIFY(!id.isEmpty() && made[u"rawId"_s] == id && made[u"type"_s] == u"public-key"_s);
+        QVERIFY(made[u"clientExtensionResults"_s][u"credProps"_s][u"rk"_s].toBool());
+        for (const auto& part : {u"clientDataJSON"_s, u"attestationObject"_s, u"publicKey"_s, u"authenticatorData"_s})
+            QVERIFY(!made[u"response"_s][part].toString().isEmpty());
+        QCOMPARE(c->entries()->rowCount(), before + 1);
+
+        // The same user again: it belongs with the login that is there now.
+        const auto again = askPasskey(c.get(), true, create, browser);
+        QCOMPARE(again.entries.size(), 1);
+        const QString entry = again.entries.first().toMap()[u"entry"_s].toString();
+        QByteArray excluding = create;
+        excluding.replace("\"challenge\"", "\"excludeCredentials\":[{\"type\":\"public-key\",\"id\":\"" + id.toLatin1() + "\"}],\"challenge\"");
+        QCOMPARE(problem(true, excluding, browser), Q::Exists);
+        const auto named = [&](const QByteArray& wanted) { return QByteArray(get).replace("[]", "[{\"type\":\"public-key\",\"id\":\"" + wanted + "\"}]"); };
+        QCOMPARE(problem(false, named("AAAA"), browser), Q::NotFound);
+        QCOMPARE(problem(false, named("!!"), browser), Q::Invalid); // and not "any passkey"
+
+        const auto clientData = [](const QJsonObject& o) { return QByteArray::fromBase64(o[u"response"_s][u"clientDataJSON"_s].toString().toLatin1(), QByteArray::Base64UrlEncoding); };
+        const QJsonObject login = parse(answerPasskey(c.get(), false, named(id.toLatin1()), browser, entry, false));
+        QVERIFY(login[u"id"_s] == id && login[u"response"_s][u"userHandle"_s] == u"BQ"_s && !login[u"response"_s][u"signature"_s].toString().isEmpty());
+        QVERIFY(clientData(login).contains("\"origin\":\"https://login.bank.example\""));
+        QVERIFY(answerPasskey(c.get(), false, get, browser, {}, true).isEmpty());
+        QVERIFY(answerPasskey(c.get(), false, get, browser, entry + u'0', true).isEmpty()); // one that wasn't offered
+        QCOMPARE(clientData(parse(answerPasskey(c.get(), false, get, {browser.origin, false, QByteArray(32, 'h')}, entry, true))), "{}");
+        QVERIFY(answerPasskey(c.get(), false, get, {browser.origin, false, QByteArray(31, 'h')}, entry, true).isEmpty());
+
+        // An app, which the website has to allow.
+        const QString app = appOrigin(QByteArray(32, '\xff'));
+        QCOMPARE(app, u"android:apk-key-hash:"_s + QString(42, u'_') + u'8');
+        QVERIFY(appOrigin("short").isEmpty());
+        QCOMPARE(problem(false, get, {app}), Q::Invalid);
+        QVERIFY(answerPasskey(c.get(), false, get, {app}, entry, true).isEmpty());
+        QVERIFY(clientData(parse(answerPasskey(c.get(), false, get, {app, true}, entry, true))).contains(app.toUtf8()));
+        QCOMPARE(problem(false, get, {{}, true}), Q::Invalid);
+
+        c->trashEntry(entry);
+        QCOMPARE(problem(false, get, browser), Q::NotFound);
+        idle(*c);
+    }
+
+    void appsNeedTheWebsite()
+    {
+        const QByteArray cert(32, '\xab'), other(32, '\x01');
+        const QString package = u"example.bank.app"_s;
+        const QByteArray prints = QByteArray("AB:").repeated(31) + "AB";
+        const QByteArray good = QByteArray(R"([{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"web","site":"x.example"}},
+            {"relation":["delegate_permission/common.handle_all_urls","delegate_permission/common.get_login_creds"],
+             "target":{"namespace":"android_app","package_name":"example.bank.app","sha256_cert_fingerprints":["PRINTS"]}}])").replace("PRINTS", prints);
+        QVERIFY(assetLinksAllow(good, package, {cert}));
+        QVERIFY(assetLinksAllow(good, package, {other, cert}));
+        QVERIFY(!assetLinksAllow(good, package, {other}));
+        QVERIFY(!assetLinksAllow(good, package, {}));
+        QVERIFY(!assetLinksAllow(good, package, {cert.first(31)}));
+        QVERIFY(!assetLinksAllow(good, u"example.bank"_s, {cert}));
+        QVERIFY(!assetLinksAllow(good, {}, {cert}));
+        QVERIFY(!assetLinksAllow(QByteArray(good).replace("get_login_creds", "something_else"), package, {cert}));
+        QVERIFY(!assetLinksAllow(QByteArray(good).replace("android_app", "web"), package, {cert}));
+        QVERIFY(!assetLinksAllow(good.first(good.size() - 1), package, {cert}));
+        QVERIFY(!assetLinksAllow("", package, {cert}));
+
+        QCOMPARE(assetLinksAddress(u"bank.example"_s), QUrl(u"https://bank.example/.well-known/assetlinks.json"_s));
+        for (const auto& bad : {u""_s, u"localhost"_s, u"127.0.0.1"_s, u"bank.example:80"_s, u"bank.example/x"_s, u"a@bank.example"_s,
+                                u"bank.example#"_s, u".example"_s, u"example."_s, u"BANK.example"_s})
+            QVERIFY2(assetLinksAddress(bad).isEmpty(), qPrintable(bad));
+
+        QByteArray reply;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto* s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+            connect(s, &QTcpSocket::readyRead, s, [&, s] { s->readAll(); s->write(reply); s->disconnectFromHost(); });
+        });
+        QNetworkAccessManager network;
+        const QUrl address(u"http://127.0.0.1:%1/list"_s.arg(server.serverPort()));
+        const auto allowed = [&](const QUrl& from) {
+            int result = -1;
+            appMayGetLogins(&network, from, package, {cert}, [&](bool ok) { result = ok; });
+            if (result != -1) return -2; // must be later
+            for (int i = 0; i < 1000 && result == -1; ++i) QTest::qWait(10);
+            return result;
+        };
+        const auto http = [](const QByteArray& status, const QByteArray& body, const QByteArray& more = {}) {
+            return "HTTP/1.1 " + status + "\r\nConnection: close\r\n" + more + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+        };
+        reply = http("200 OK", good);
+        QCOMPARE(allowed(address), 1);
+        reply = http("404 Not Found", good);
+        QCOMPARE(allowed(address), 0);
+        reply = http("302 Found", good, "Location: /elsewhere\r\n");
+        QCOMPARE(allowed(address), 0);
+        reply = http("200 OK", good + QByteArray(2 * 1024 * 1024, ' ')); // far too big
+        QCOMPARE(allowed(address), 0);
+        server.close();
+        QCOMPARE(allowed(address), 0);
+        QCOMPARE(allowed(QUrl()), 0);
     }
 
     void editHistoryAndTrash()

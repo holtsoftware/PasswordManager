@@ -14,9 +14,11 @@ qt_add_qml_module(pmapp
         src/documentstorage.cpp src/documentstorage.h src/fillvaults.cpp src/fillvaults.h
         src/keyseal.cpp src/keyseal.h
         src/onedrive.cpp src/onedrive.h
+        src/passkeyrequest.cpp src/passkeyrequest.h
         src/platform.h
         src/pm.h
         src/recoverysheet.cpp src/recoverysheet.h
+        src/systempasskeys.cpp src/systempasskeys.h
         src/vaultcontroller.cpp src/vaultcontroller.h
     QML_FILES
         qml/BrowserDialog.qml
