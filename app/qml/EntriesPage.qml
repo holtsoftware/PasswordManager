@@ -22,8 +22,13 @@ Kirigami.ScrollablePage {
         });
     }
 
+    // The list highlights what is open next to it, also after that was renamed or the list changed.
+    readonly property EntryEditor shown: (pageStack.depth, pageStack.items.find(p => p.objectName === "entryPage")?.editor ?? null)
+    onShownChanged: follow()
+    function follow() { list.currentIndex = shown ? Vault.entries.rowOf(shown.entryId) : -1; }
+    Connections { target: Vault.entries; function onCountChanged() { page.follow(); } }
+
     function add(templateId, vaultId) {
-        list.currentIndex = -1;
         open(templateId === "" ? Vault.newEntry(vaultId ?? "") : Vault.newFromTemplate(templateId));
     }
     Shortcut { sequences: [StandardKey.New]; onActivated: page.add("") }
@@ -224,7 +229,7 @@ Kirigami.ScrollablePage {
             required property string vaultName
             width: ListView.view.width
             highlighted: ListView.isCurrentItem
-            onClicked: { list.currentIndex = index; page.open(Vault.openEntry(entryId)); }
+            onClicked: { page.open(Vault.openEntry(entryId)); page.follow(); } // stays where it was if there are unsaved changes
             contentItem: ColumnLayout {
                 spacing: 0
                 RowLayout {

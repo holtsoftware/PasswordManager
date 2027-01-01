@@ -25,6 +25,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     // Merges the lists, each of which is in that order already. Leaves out what `keep` doesn't want.
     void setLists(std::vector<Source> sources, Order order, const std::function<bool(const Source&, const pm_summary&)>& keep = {});
+    Q_INVOKABLE int rowOf(const QString& entryId) const; // -1 if it isn't in the list
     void clear() { setLists({}, ByTitle); }
 
 Q_SIGNALS:

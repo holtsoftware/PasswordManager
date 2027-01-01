@@ -24,6 +24,14 @@ QVariant EntryModel::data(const QModelIndex& index, int role) const
     return {};
 }
 
+int EntryModel::rowOf(const QString& entryId) const
+{
+    for (int i = 0; i < rowCount(); ++i)
+        if (data(index(i), IdRole).toString() == entryId)
+            return i;
+    return -1;
+}
+
 QHash<int, QByteArray> EntryModel::roleNames() const
 {
     return {{IdRole, "entryId"}, {TitleRole, "title"}, {UsernameRole, "username"}, {UrlRole, "url"}, {ModifiedRole, "modified"},

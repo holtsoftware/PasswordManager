@@ -1408,6 +1408,11 @@ private Q_SLOTS:
         QTRY_VERIFY(item("usernameRow") && item("fieldValue"));
         const auto top = [&](const char* name) { return item(name)->mapToScene(QPointF()).y(); };
         QTRY_VERIFY(top("readOnlyValue") < top("usernameRow") && top("usernameRow") < top("fieldValue"));
+        // It is now called "Changed", which comes first. The list still highlights it.
+        auto* list = w->findChild<QQuickItem*>(u"entryList"_s);
+        QCOMPARE(c->entries()->rowOf(u"nothing"_s), -1);
+        QTRY_COMPARE(list->property("currentIndex").toInt(), c->entries()->rowOf(id));
+        QVERIFY(c->entries()->rowOf(id) >= 0);
         shoot(w, u"view-saved"_s);
         edit();
 
