@@ -85,7 +85,11 @@ adb shell settings delete secure autofill_service
 adb shell am start -W -n $app/org.qtproject.qt.android.bindings.QtActivity
 sleep 5
 if $ui "Unlock with fingerprint" 3; then sleep 3; finger; sleep 5; fi
-$ui "More Actions" 5 || { adb shell input keyevent BACK; sleep 3; $ui "More Actions" 5; }
+if $ui "=Title:" 3; then # a login is still open, and its menu is a different one
+    adb shell input keyevent BACK
+    sleep 3
+fi
+$ui "More Actions" 5
 sleep 2
 $ui "Use in other apps" 8 || fail "The menu has no way to Android's settings"
 sleep 5
