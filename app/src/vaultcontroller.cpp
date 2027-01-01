@@ -23,6 +23,8 @@
 
 #ifdef Q_OS_IOS
 QString sharedFolderOnIos(); // platform_ios.mm
+#endif
+#ifdef Q_OS_ANDROID
 std::shared_ptr<DocumentTree> openFolderOnAndroid(const QString& address); // platform_android.cpp
 QString keepFolderOnAndroid(const QString& address);
 #endif
