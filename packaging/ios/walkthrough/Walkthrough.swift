@@ -218,9 +218,15 @@ final class Walkthrough: XCTestCase {
         settingsShot("24-autofill-settings")
         let ours = settings.switches.matching(NSPredicate(format: "label CONTAINS 'Password Manager'")).firstMatch
         XCTAssertTrue(ours.waitForExistence(timeout: 15), "iOS doesn't offer our autofill")
-        if ours.value as? String != "1" {
+        // Once, iOS left it off after a tap. This shows whether it ignored the tap or turned it off again.
+        for attempt in 1...3 where ours.value as? String != "1" {
             ours.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            sleep(4)
+            var seen: [String] = []
+            for _ in 1...10 {
+                seen.append(ours.value as? String ?? "?")
+                usleep(500_000)
+            }
+            print("Turning on autofill, attempt \(attempt): \(seen.joined(separator: " "))")
         }
         settingsShot("25-turned-on")
         XCTAssertEqual(ours.value as? String, "1", "Our autofill can't be turned on")

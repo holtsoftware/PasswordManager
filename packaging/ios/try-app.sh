@@ -94,7 +94,7 @@ walkthrough() { # its number
     done
     wait $test
     result=$?
-    grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
+    grep -E "error:|Keys on the screen|Turning on autofill|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
     step "Finished with $result"
 }
 # Written as it happens, because looking it up afterwards can take longer than there is time for. Not at debug level:
