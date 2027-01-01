@@ -12,6 +12,8 @@ limit() { perl -e 'alarm shift; exec @ARGV or die "$!\n"' "$@"; } # stops a comm
 sim() { limit 120 xcrun simctl "$@"; }
 fail() {
     step "$1"
+    echo "What the app and Face ID logged last:"
+    grep -vE 'Skipping processing|not available in this platform|not active|racking|created|deallocated' "$out/live.txt" 2>/dev/null | tail -40 | cut -c1-400
     sim spawn "$phone" log show --info --last 10m --style compact \
         --predicate 'process IN {"passwordmanager", "coreauthd", "biometrickitd", "securityd"} OR eventMessage CONTAINS "pearl"' > "$out/log.txt" 2>&1
     grep -iE 'error|fault|exception' "$out/log.txt" | tail -15 | cut -c1-300
@@ -65,6 +67,12 @@ walkthrough() { # its number
     grep -E "error:|Keys on the screen|Test Case .*(passed|failed)" "$out/walkthrough-$1.txt" | cut -c1-300 | head -20
     step "Finished with $result"
 }
+# Written as it happens, because looking it up afterwards can take longer than there is time for.
+xcrun simctl spawn "$phone" log stream --level debug --style compact --predicate \
+    '(process == "passwordmanager" AND sender == "passwordmanager") OR (subsystem == "com.apple.LocalAuthentication" AND process IN {"passwordmanager", "coreauthd"})' \
+    > "$out/live.txt" 2>&1 &
+logger=$!
+trap 'kill $logger 2>/dev/null' EXIT
 walkthrough 1
 if [ $result = 142 ]; then # out of time, rather than failed
     echo "::warning::The iOS app or its simulator froze. See frozen-1-*.txt. Trying once more."
