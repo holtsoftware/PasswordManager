@@ -1517,6 +1517,16 @@ void VaultController::trashEntry(const QString& ref)
     entriesChanged();
 }
 
+bool VaultController::moveEntry(const QString& ref, const QString& to)
+{
+    const auto [vaultId, id] = fromRef(ref);
+    const pm_status s = pm_vault_move_entry(openVault(vaultId), &id, openVault(to));
+    if (s != PM_OK)
+        reportError(s);
+    entriesChanged(); // even then, as it can be in both
+    return s == PM_OK;
+}
+
 void VaultController::restoreEntry(const QString& ref)
 {
     const auto [vaultId, id] = fromRef(ref);

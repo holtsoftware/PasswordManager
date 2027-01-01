@@ -716,6 +716,22 @@ private Q_SLOTS:
         c->setSearchText({});
         e.reset(c->openEntry(inCon));
         QVERIFY(e && e->vaultName() == u"con");
+        // Moving one to another vault, and back.
+        const int inAll = c->entries()->rowCount();
+        QVERIFY(!c->moveEntry(inCon, id(3))); // it is there already
+        c->clearError();
+        QVERIFY(c->moveEntry(inCon, id(0)));
+        QVERIFY(!c->openEntry(inCon));
+        c->clearError();
+        const QString moved = id(0) + u'/' + inCon.section(u'/', 1);
+        e.reset(c->openEntry(moved));
+        QVERIFY(e && e->vaultName() == u"Home");
+        QCOMPARE(e->category(), c->categoriesOf(id(0)).at(0).toMap()[u"categoryId"_s].toString());
+        QCOMPARE(c->entries()->rowCount(), inAll);
+        QVERIFY(c->moveEntry(moved, id(3)));
+        QCOMPARE(c->entries()->rowCount(), inAll);
+        e.reset(c->openEntry(inCon));
+        QVERIFY(e && c->error().isEmpty());
         // Filling in works from every open vault, whichever is shown.
         c->selectVault(id(0));
         const auto found = c->loginsFor(u"https://zebra.example"_s);
@@ -1440,6 +1456,11 @@ private Q_SLOTS:
                 QMetaObject::invokeMethod(w->findChild<QQuickItem*>(u"entryList"_s), "openRow", Q_ARG(QVariant, c->entries()->rowCount() - 1));
                 shoot(w, u"all-vaults"_s);
                 QTRY_VERIFY(boxShows(u"All vaults"_s));
+                auto* move = w->findChild<QObject*>(u"moveDialog"_s);
+                QVERIFY(move);
+                QMetaObject::invokeMethod(move, "open");
+                shoot(w, u"move"_s);
+                QMetaObject::invokeMethod(move, "close");
                 QMetaObject::invokeMethod(w, "chooseVault", Q_ARG(QVariant, c->vaults().at(0).toMap()[u"vaultId"_s]));
                 QVERIFY(!c->allVaults());
                 QVERIFY(c->saveCategory({}, u"Later"_s, {})); // changes the lists

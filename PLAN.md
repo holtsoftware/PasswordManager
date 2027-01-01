@@ -182,6 +182,8 @@ history   older versions of the entry                          layer 2, AES-256-
   - The others still have their own password and secret key, for other devices and if the main vault is lost.
   - With all vaults shown, categories with the same name in the same place are shown as one.
   - Filling in logins and passkeys uses every open vault.
+  - An item can be moved to another open vault, with its history. It is encrypted again with that vault's key, and
+    only then erased from the first one. It doesn't go to the trash there.
 - Entry and device IDs are random, so file names reveal nothing about their contents.
 - Storage can still see roughly how many entries there are and when each one changes. Pad entries to
   fixed size steps, so file sizes reveal less.

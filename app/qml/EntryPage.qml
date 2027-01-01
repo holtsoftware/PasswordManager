@@ -140,6 +140,13 @@ Kirigami.ScrollablePage {
             onTriggered: historyDialog.open()
         },
         Kirigami.Action {
+            icon.name: "edit-move"
+            text: qsTr("Move to another vault…")
+            visible: !page.editing && Vault.vaults.length > 1
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: moveDialog.open()
+        },
+        Kirigami.Action {
             icon.name: "user-trash"
             text: qsTr("Move to trash")
             visible: !page.editor.isNew
@@ -147,6 +154,34 @@ Kirigami.ScrollablePage {
             onTriggered: { Vault.trashEntry(page.editor.entryId); pageStack.pop(); }
         }
     ]
+
+    function moveTo(vault) {
+        moveDialog.close();
+        if (!Vault.moveEntry(editor.entryId, vault.vaultId))
+            return;
+        applicationWindow().showPassiveNotification(qsTr("Moved to “%1”.").arg(vault.name));
+        pageStack.pop();
+    }
+    Kirigami.Dialog {
+        id: moveDialog
+        objectName: "moveDialog"
+        title: qsTr("Move to another vault")
+        preferredWidth: Kirigami.Units.gridUnit * 20
+        ColumnLayout {
+            spacing: 0
+            Repeater {
+                model: Vault.vaults.filter(v => v.vaultId !== page.editor.vaultId)
+                Controls.ItemDelegate {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    enabled: modelData.open
+                    icon.name: modelData.open ? "folder" : "folder-locked"
+                    text: modelData.open ? modelData.name : qsTr("%1 (locked)").arg(modelData.name)
+                    onClicked: page.moveTo(modelData)
+                }
+            }
+        }
+    }
 
     // Names a new field, or renames one.
     Kirigami.PromptDialog {

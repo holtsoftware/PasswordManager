@@ -256,6 +256,11 @@ PM_API pm_status pm_vault_trash_entry(pm_vault* vault, const pm_id* id);
 PM_API pm_status pm_vault_restore_entry(pm_vault* vault, const pm_id* id);
 PM_API pm_status pm_vault_empty_trash(pm_vault* vault);
 
+/* Moves an entry or template to another unlocked vault, with its history. It keeps its ID. It goes into the category
+ * with the same name and place there, which is made if needed. Nothing of it stays in the first vault, not even in the
+ * trash. If this fails, the entry is still in the first vault, and may be in both. */
+PM_API pm_status pm_vault_move_entry(pm_vault* vault, const pm_id* id, pm_vault* to);
+
 /* ---------- 2FA codes ---------- */
 
 typedef struct {

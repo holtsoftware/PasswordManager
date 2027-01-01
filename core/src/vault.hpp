@@ -65,6 +65,9 @@ public:
     void restore(const Id& id);
     void empty_trash();
     void remove(const Id& id); // erases it with its history, without the trash
+    bool remove_if_unchanged(const Id& id, const Version& version); // the same, only if this is still its newest version
+    // Saves an entry that comes from another vault, and so was encrypted with another key.
+    void add(const Id& id, Entry entry, crypto::View fields, const std::vector<OldVersion>& history);
 
     SecretBytes open_fields(const Id& id, const Entry& entry) const;
     void set_fields(const Id& id, Entry& entry, const std::vector<Field>& fields) const;

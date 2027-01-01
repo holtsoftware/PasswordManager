@@ -129,6 +129,7 @@ public:
     Q_INVOKABLE EntryEditor* templateFrom(EntryEditor* entry); // without its values
     Q_INVOKABLE EntryEditor* openEntry(const QString& id);
     Q_INVOKABLE void trashEntry(const QString& id);
+    Q_INVOKABLE bool moveEntry(const QString& id, const QString& vaultId); // to another open vault
     Q_INVOKABLE void restoreEntry(const QString& id);
     Q_INVOKABLE void emptyTrash();
     // The options that were used last. See their defaults in vaultcontroller.cpp.

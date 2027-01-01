@@ -569,6 +569,96 @@ TEST_CASE("C API: categories moved into each other on two devices don't disappea
     CHECK(top[0] == top[1]);
 }
 
+TEST_CASE("C API: an entry can be moved to another vault and back")
+{
+    Folder f, g;
+    Device a(f, "a"), phone(f, "phone"), b(g, "b");
+    Secret a_key, b_key;
+    a.create(a_key);
+    b.create(b_key);
+    const auto category = [](Device& d, std::string_view name, const pm_id* in) {
+        Entry e;
+        REQUIRE(pm_entry_new(d.vault, str("category"), e.out()) == PM_OK);
+        REQUIRE(pm_entry_set_title(e, str(name)) == PM_OK);
+        REQUIRE(pm_entry_set_category(e, in) == PM_OK);
+        REQUIRE(pm_entry_save(e) == PM_OK);
+        return pm_entry_id(e);
+    };
+    const pm_id work = category(a, "Work", nullptr), servers = category(a, "Servers", &work);
+    const pm_id other_work = category(b, "work", nullptr);
+    const pm_id id = a.add("Old title", "hunter2");
+    {
+        Entry e;
+        REQUIRE(pm_entry_load(a.vault, &id, e.out()) == PM_OK);
+        REQUIRE(pm_entry_set_title(e, str("New title")) == PM_OK);
+        REQUIRE(pm_entry_set_category(e, &servers) == PM_OK);
+        REQUIRE(pm_entry_save(e) == PM_OK);
+    }
+    a.sync();
+    phone.open(a_key);
+    phone.sync();
+    CHECK(phone.count() == 1);
+
+    const auto check = [&](Device& d) {
+        Entry e, old;
+        REQUIRE(pm_entry_load(d.vault, &id, e.out()) == PM_OK);
+        CHECK(text(pm_entry_title(e)) == "New title");
+        size_t n = 0;
+        REQUIRE(pm_entry_history_count(e, &n) == PM_OK);
+        REQUIRE(n == 1);
+        REQUIRE(pm_entry_load_history(e, 0, old.out()) == PM_OK);
+        CHECK(text(pm_entry_title(old)) == "Old title");
+        for (const pm_entry* x : {static_cast<const pm_entry*>(e), static_cast<const pm_entry*>(old)}) {
+            pm_field_info field{};
+            REQUIRE(pm_entry_field_info(x, 0, &field) == PM_OK);
+            Secret value;
+            REQUIRE(pm_entry_get_field(x, &field.id, value.out()) == PM_OK);
+            CHECK(text(value) == "hunter2");
+        }
+        pm_id in{};
+        REQUIRE(pm_entry_category(e, &in) == PM_OK);
+        return in;
+    };
+
+    const pm_id missing{};
+    CHECK(pm_vault_move_entry(a.vault, &id, a.vault) == PM_ERR_INVALID_ARG);
+    CHECK(pm_vault_move_entry(a.vault, &missing, b.vault) == PM_ERR_NOT_FOUND);
+    CHECK(pm_vault_move_entry(a.vault, &work, b.vault) == PM_ERR_NOT_FOUND); // a category
+    REQUIRE(pm_vault_lock(b.vault) == PM_OK);
+    CHECK(pm_vault_move_entry(a.vault, &id, b.vault) == PM_ERR_LOCKED);
+    CHECK(a.count() == 1);
+    REQUIRE(pm_vault_unlock(b.vault, Pass("password"), b_key) == PM_OK);
+
+    REQUIRE(pm_vault_move_entry(a.vault, &id, b.vault) == PM_OK);
+    CHECK((a.count() == 0 && a.count(pm_vault_list_trash) == 0 && b.count() == 1));
+    CHECK(pm_vault_move_entry(a.vault, &id, b.vault) == PM_ERR_NOT_FOUND);
+    CHECK(b.count(pm_vault_list_categories) == 2); // "work" was there, "Servers" is new
+    const pm_id made = check(b);
+    Entry c;
+    REQUIRE(pm_entry_load(b.vault, &made, c.out()) == PM_OK);
+    CHECK(text(pm_entry_title(c)) == "Servers");
+    pm_id around{};
+    REQUIRE(pm_entry_category(c, &around) == PM_OK);
+    CHECK(same(around, other_work));
+
+    // It is gone from the user's other devices, and comes back there when it is moved back.
+    a.sync();
+    phone.sync();
+    CHECK((phone.count() == 0 && phone.count(pm_vault_list_trash) == 0));
+    REQUIRE(pm_vault_move_entry(b.vault, &id, a.vault) == PM_OK);
+    CHECK((a.count() == 1 && b.count() == 0));
+    CHECK(same(check(a), servers)); // no second one is made
+    CHECK(a.count(pm_vault_list_categories) == 2);
+    a.sync();
+    phone.sync();
+    CHECK(phone.count() == 1);
+    CHECK(same(check(phone), servers));
+
+    // Something in the trash stays where it is.
+    REQUIRE(pm_vault_trash_entry(a.vault, &id) == PM_OK);
+    CHECK(pm_vault_move_entry(a.vault, &id, b.vault) == PM_ERR_NOT_FOUND);
+}
+
 TEST_CASE("C API: a main vault opens the vaults that are linked to it")
 {
     Folder f, g, h;

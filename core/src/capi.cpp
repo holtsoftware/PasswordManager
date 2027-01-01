@@ -14,6 +14,7 @@
 #include <chrono>
 #include <memory>
 #include <new>
+#include <ranges>
 
 using namespace pm;
 
@@ -871,6 +872,60 @@ pm_status pm_vault_restore_entry(pm_vault* v, const pm_id* id)
 pm_status pm_vault_empty_trash(pm_vault* v)
 {
     return guard([&] { need_all(v); v->impl->empty_trash(); });
+}
+
+// The category of `to` with the same name and place as this one of `from`.
+static Id matching_category(Vault& from, const Info& info, Vault& to)
+{
+    const auto theirs = from.infos();
+    std::vector<std::string> path; // from the inside out
+    std::set<Id> seen;
+    for (Id c = category_of(theirs, info); c != Id{} && seen.insert(c).second; c = category_of(theirs, theirs.at(c)))
+        path.push_back(theirs.at(c).title);
+    const auto ours = to.infos();
+    Id around{};
+    for (const auto& name : path | std::views::reverse) {
+        const auto it = std::ranges::find_if(ours, [&](const auto& item) {
+            const Info& i = item.second;
+            return active(i) && i.type == category_type && category_of(ours, i) == around && fold_case(i.title) == fold_case(name);
+        });
+        if (it != ours.end()) {
+            around = it->first;
+            continue;
+        }
+        Entry made;
+        made.info.type = category_type;
+        made.info.title = name;
+        made.info.category = around;
+        const Id id = random_id();
+        to.save(id, std::move(made));
+        around = id; // new, so nothing in `ours` is inside of it
+    }
+    return around;
+}
+pm_status pm_vault_move_entry(pm_vault* v, const pm_id* id, pm_vault* to)
+{
+    return guard([&] {
+        need_all(v, id, to);
+        Vault& from = *v->impl;
+        need(from.id() != to->impl->id());
+        if (to->impl->locked())
+            throw Error(PM_ERR_LOCKED);
+        const Id entry_id = to_id(*id);
+        for (;;) {
+            Entry e = from.load(entry_id);
+            if (!active(e.info) || (!is_item(e.info) && e.info.type != template_type))
+                throw Error(PM_ERR_NOT_FOUND);
+            const Version version = e.info.version;
+            const auto fields = from.open_fields(entry_id, e);
+            const auto history = from.open_history(entry_id, e);
+            e.info.category = matching_category(from, e.info, *to->impl);
+            to->impl->add(entry_id, std::move(e), fields, history);
+            if (from.remove_if_unchanged(entry_id, version)) // only once it is safely in the other vault
+                return;
+            // A sync just brought a newer version, which has to come along.
+        }
+    });
 }
 
 // ---------- 2FA codes ----------

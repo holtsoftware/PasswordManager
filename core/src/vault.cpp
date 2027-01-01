@@ -665,6 +665,34 @@ void Vault::remove(const Id& id)
     save_index();
 }
 
+bool Vault::remove_if_unchanged(const Id& id, const Version& version)
+{
+    const std::lock_guard guard(mutex_);
+    require_unlocked();
+    if (!index_.contains(id) || index_.at(id).info.version != version)
+        return false;
+    erase(id);
+    save_index();
+    return true;
+}
+
+void Vault::add(const Id& id, Entry entry, View fields, const std::vector<OldVersion>& history)
+{
+    const std::lock_guard guard(mutex_);
+    require_unlocked();
+    const EntryKey key = entry_key(id);
+    entry.fields = key.seal(Purpose::Fields, fields);
+    entry.history = key.seal(Purpose::History, encode_history(history));
+    // It may have been here before: erased if it was moved away, or still there if moving it here was interrupted.
+    std::optional<Entry> previous;
+    if (index_.contains(id))
+        previous = load_locked(id);
+    entry.info.version = {next_time(previous ? previous->info.version.modified : 0), device_id_, State::Active};
+    if (previous && previous->info.version.state != State::Erased)
+        add_history(entry, *previous, key);
+    store(id, entry);
+}
+
 void Vault::empty_trash()
 {
     const std::lock_guard guard(mutex_);
