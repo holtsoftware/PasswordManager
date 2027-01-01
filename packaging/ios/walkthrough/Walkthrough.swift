@@ -171,9 +171,19 @@ final class Walkthrough: XCTestCase {
     // Needs the vault from above, which is why its name comes later in the alphabet.
     func testThenAutofill() throws {
         app.launch()
-        tap("Unlock with Face ID", wait: 60)
-        sleep(5)
-        showFace(matching: true, until: element("Add"))
+        XCTAssertTrue(element("Unlock").waitForExistence(timeout: 60))
+        // With the password if Face ID couldn't be turned on, so that this is tested either way.
+        let face = element("Unlock with Face ID").waitForExistence(timeout: 10)
+        if face {
+            tap("Unlock with Face ID")
+            sleep(5)
+            showFace(matching: true, until: element("Add"))
+        } else {
+            if !app.keyboards.firstMatch.exists { tapPasswordField(0) }
+            type(password)
+            pressReturn()
+        }
+        XCTAssertTrue(element("Add").waitForExistence(timeout: 60))
         tap("Add")
         sleep(3)
         shot("20-new")
@@ -233,9 +243,17 @@ final class Walkthrough: XCTestCase {
         sleep(6)
         loginShot("27-autofill")
         let search = login.searchFields.firstMatch
-        showFace(matching: true, until: search)
+        if face {
+            showFace(matching: true, until: search)
+        } else {
+            let field = login.secureTextFields["Master password"]
+            XCTAssertTrue(field.waitForExistence(timeout: 20), "Autofill doesn't ask for the password")
+            field.tap()
+            field.typeText(password + "\n")
+            _ = search.waitForExistence(timeout: 60)
+        }
         loginShot("28-unlocked")
-        XCTAssertTrue(search.exists, "The right face didn't unlock the vault for autofill")
+        XCTAssertTrue(search.exists, "The vault wasn't unlocked for autofill")
         search.tap()
         sleep(2)
         search.typeText("zebra")

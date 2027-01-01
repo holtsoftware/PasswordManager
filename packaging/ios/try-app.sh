@@ -49,7 +49,17 @@ sim terminate "$phone" $app
 
 cd "$here/walkthrough" || exit 1
 xcodegen generate --quiet || exit 1
-slow=900 # seconds. It normally takes under ten minutes, so by then, record what the app is doing.
+# Once a minute, record what the app and the computer are doing. Twice, the app stood still for 13 minutes, and then went on.
+record() { # the walkthrough's number, and the minute
+    f="$out/recorded/$1-$(printf %02d "$2").txt"
+    { date; top -l 2 -n 8 -o cpu -stats pid,command,cpu,time | tail -20; } > "$f" 2>&1
+    for pid in $(pgrep -x passwordmanager; pgrep -x autofill); do
+        sudo -n perl -e 'alarm shift; exec @ARGV' 40 sample "$pid" 1 -mayDie -file "$f.$pid" >> "$f" 2>&1
+        sudo -n cat "$f.$pid" 2>/dev/null | sed -n '/^Date/p;/Call graph/,/Total number/p' | cut -c1-200 | head -250 >> "$f"
+        sudo -n rm -f "$f.$pid"
+    done
+}
+mkdir -p "$out/recorded"
 walkthrough() { # its number
     step "Walkthrough $1"
     TEST_RUNNER_OUT="$out" limit 1500 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
@@ -59,8 +69,7 @@ walkthrough() { # its number
     while kill -0 $test 2>/dev/null; do
         sleep 5
         seconds=$((seconds + 5))
-        [ $seconds = $slow ] || continue
-        for pid in $(pgrep -x passwordmanager); do limit 60 sample "$pid" 3 -file "$out/frozen-$1-$pid.txt" > /dev/null 2>&1; done
+        [ $((seconds % 60)) = 0 ] && record "$1" $((seconds / 60))
     done
     wait $test
     result=$?
@@ -74,9 +83,8 @@ xcrun simctl spawn "$phone" log stream --level debug --style compact --predicate
 logger=$!
 trap 'kill $logger 2>/dev/null' EXIT
 walkthrough 1
-if [ $result = 142 ]; then # out of time, rather than failed
-    echo "::warning::The iOS app or its simulator froze. See frozen-1-*.txt. Trying once more."
-    for f in "$out"/frozen-1-*.txt; do [ -f "$f" ] && sed -n '/Call graph/,/Total number/p' "$f" | cut -c1-220 | head -70; done
+if [ $result = 142 ] || { [ $result != 0 ] && grep -qE "main thread busy|Timed out while" "$out/walkthrough-1.txt"; }; then # too slow, rather than wrong
+    echo "::warning::The iOS app or its simulator froze. See the folder "recorded". Trying once more."
     mkdir -p "$out/frozen" && mv "$out"/[0-9]*.png "$out"/[0-9]*.txt "$out/frozen"
     sim terminate "$phone" $app
     sim uninstall "$phone" $app
