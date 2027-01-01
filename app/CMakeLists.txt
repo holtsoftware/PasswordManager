@@ -91,6 +91,9 @@ if(ANDROID)
     return() # nothing below is for Android
 endif()
 if(IOS)
+    file(GLOB icons ${CMAKE_CURRENT_SOURCE_DIR}/ios/icon/*.png)
+    target_sources(passwordmanager PRIVATE ${icons})
+    set_source_files_properties(${icons} PROPERTIES MACOSX_PACKAGE_LOCATION Resources) # the bundle's main folder on iOS
     set_target_properties(passwordmanager PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in

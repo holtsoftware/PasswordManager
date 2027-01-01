@@ -240,6 +240,9 @@ final class Walkthrough: XCTestCase {
             XCUIElement.ElementType.secureTextField.rawValue, XCUIElement.ElementType.staticText.rawValue)).firstMatch
         XCTAssertTrue(offer.waitForExistence(timeout: 20), "The keyboard offers no passwords")
         offer.tap()
+        let ourOffer = login.buttons["Password Manager"] // iOS asks which app to use
+        XCTAssertTrue(ourOffer.waitForExistence(timeout: 20), "iOS doesn't offer our app")
+        ourOffer.tap()
         sleep(6)
         loginShot("27-autofill")
         let search = login.searchFields.firstMatch
