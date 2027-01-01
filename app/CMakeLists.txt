@@ -6,6 +6,7 @@ qt_add_qml_module(pmapp
     NO_IMPORT_SCAN
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/io/github/holtsoftware/passwordmanager
     SOURCES
+        src/accessiblerefresh.cpp src/accessiblerefresh.h
         src/browserbridge.cpp src/browserbridge.h
         src/clipboard.cpp src/clipboard.h
         src/entryeditor.cpp src/entryeditor.h

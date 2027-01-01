@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Taps something on a connected Android device by its text. Usage: ui.py <text> [<seconds to wait>]"""
+"""Taps something on a connected Android device by its text. Usage: ui.py <text> [<seconds to wait>]
+Exactly this text comes first, then a field with it ("Secret key, PM1-..."), and then anything that contains it."""
 import re
 import subprocess
 import sys
@@ -24,10 +25,10 @@ while True:
         nodes = []
     texts = [(node, text) for node in nodes for text in (node.get("text"), node.get("content-desc")) if text]
     seen.update(text for _, text in texts)
-    # Exactly this text if there is one: "Add" is a button, but also in "Choose Add to save...".
-    for exact in (True, False):
+    # "Add" is a button, but also in "Choose Add to save...". "Secret key:" is only the label.
+    for matches in (lambda text: text == wanted, lambda text: text.startswith(wanted + ", "), lambda text: wanted in text):
         for node, text in texts:
-            if text.lower() == wanted if exact else wanted in text.lower():
+            if matches(text.lower()):
                 x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
                 if x2 <= x1 or y2 <= y1 or not (0 <= (x1 + x2) // 2 < width and 0 <= (y1 + y2) // 2 < height):
                     continue  # hidden, or on a page that is out of view

@@ -808,6 +808,9 @@ TEST_CASE("C API: passphrases have the right number of words and don't repeat")
 
 // The vault that the Android test opens. To make it again after a change of the format:
 // PM_MAKE_VAULT=packaging/android/test-vault build/core/pmcore_capi_tests "Make the vault for the Android test"
+#ifdef _MSC_VER
+#pragma warning(disable : 4996) // getenv is fine here: nothing changes the environment
+#endif
 TEST_CASE("Make the vault for the Android test", "[.]")
 {
     const char* folder = std::getenv("PM_MAKE_VAULT");

@@ -1,5 +1,6 @@
 #include "platform.h"
 
+#include "accessiblerefresh.h"
 #include "keychain_ios.h"
 #include "keyseal.h"
 #include "recoverysheet.h"
@@ -123,6 +124,7 @@ void setUpStyle()
     QQuickStyle::setStyle(u"Material"_s);
     qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#1d6fb8");
     qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#d3e4f5");
+    refreshAccessibleList();
 }
 
 void setUpAutofill(VaultController*) {} // on iOS, that's a program of its own: app/ios/autofill

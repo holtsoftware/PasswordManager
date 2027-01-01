@@ -114,12 +114,12 @@ Kirigami.ScrollablePage {
             }
             Kirigami.PasswordField {
                 id: passwordField
-                Accessible.name: qsTr("Master password")
+                placeholderText: qsTr("Master password") // screen readers read it: Qt ignores names of password fields
                 Kirigami.FormData.label: qsTr("Master password:")
             }
             Kirigami.PasswordField {
                 id: repeatField
-                Accessible.name: qsTr("Repeat the master password")
+                placeholderText: qsTr("Repeat the master password")
                 Kirigami.FormData.label: qsTr("Repeat it:")
                 visible: !page.existing
             }

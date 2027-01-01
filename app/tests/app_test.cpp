@@ -1,3 +1,4 @@
+#include "accessiblerefresh.h"
 #include "browserbridge.h"
 #include "clipboard.h"
 #include "keyseal.h"
@@ -1471,6 +1472,60 @@ private Q_SLOTS:
         two.write("\xff\xff\xff\x7f", 4); // claims to be 2 GB
         two.flush();
         QTRY_COMPARE(two.state(), QLocalSocket::UnconnectedState);
+    }
+
+    // A page that was read while it was being built must be read again.
+    void accessibleListIsRefreshed()
+    {
+        QAccessible::setActive(true);
+        QList<std::pair<QObject*, int>> events;
+        refreshAccessibleList([&](QAccessibleEvent* e) { events.append({e->object(), int(e->type())}); });
+        const auto restore = qScopeGuard([] { refreshAccessibleList([](QAccessibleEvent*) {}); QAccessible::installUpdateHandler(nullptr); });
+        QObject first;
+        auto last = std::make_unique<QObject>();
+        const auto send = [](QObject* o, QAccessible::Event type) { QAccessibleEvent e(o, type); QAccessible::updateAccessibility(&e); };
+        const std::pair<QObject*, int> shown(last.get(), QAccessible::ObjectShow);
+        send(&first, QAccessible::ObjectShow);
+        send(last.get(), QAccessible::ObjectCreated);
+        QCOMPARE(events.size(), 2); // passed on at once
+        QTRY_COMPARE(events.size(), 3);
+        QCOMPARE(events.last(), shown);
+        QTest::qWait(1000);
+        QCOMPARE(events.size(), 3); // only once
+        send(&first, QAccessible::Focus); // nothing new to read
+        QTest::qWait(1000);
+        QCOMPARE(events.size(), 4);
+        send(last.get(), QAccessible::ObjectShow);
+        last.reset(); // gone before it's time
+        QTest::qWait(1000);
+        QCOMPARE(events.size(), 5);
+    }
+
+    // Qt ignores the names of password fields, so those need a description, which is more than just "Password".
+    void setupFieldsHaveNames()
+    {
+        auto c = make();
+        c->addAnother();
+        VaultController::setInstance(c.get());
+        BrowserBridge bridge(c.get());
+        BrowserBridge::setInstance(&bridge);
+        QQmlApplicationEngine engine;
+        engine.loadFromModule("io.github.holtsoftware.passwordmanager", "Main");
+        auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+        QVERIFY(w);
+        QStringList names;
+        const std::function<void(QQuickItem*)> look = [&](QQuickItem* i) {
+            if (!i->isVisible())
+                return;
+            auto* a = QAccessible::queryAccessibleInterface(i);
+            if (a && a->role() == QAccessible::EditableText && !i->property("readOnly").toBool())
+                names += a->state().passwordEdit ? a->text(QAccessible::Description) : a->text(QAccessible::Name);
+            for (auto* child : i->childItems())
+                look(child);
+        };
+        QTRY_VERIFY((names.clear(), look(w->contentItem()), names.size() >= 2));
+        QVERIFY2(names.contains(u"Master password"_s) && names.contains(u"Repeat the master password"_s), qPrintable(names.join(u", "_s)));
+        QVERIFY2(!names.contains(QString()) && !names.contains(u"Password"_s), qPrintable(names.join(u", "_s)));
     }
 
     // Types into the real page, as a user would.
