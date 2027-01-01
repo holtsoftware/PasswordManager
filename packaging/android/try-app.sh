@@ -10,6 +10,19 @@ adb logcat -c
 adb shell am start -W -n $app/org.qtproject.qt.android.bindings.QtActivity
 sleep 25
 adb exec-out screencap -p > "$2/start.png"
+# Once, it stayed blank: something blocked before the app had started. Record where, if it happens again.
+for try in $(seq 12); do adb logcat -d | grep -q "TLS: " && break; sleep 5; done
+if ! adb logcat -d | grep -q "TLS: "; then
+    echo "The app is stuck while starting"
+    adb logcat -d > "$2/log.txt"
+    pid=$(adb shell pidof $app | tr -d '\r')
+    adb root
+    adb wait-for-device
+    adb shell debuggerd -b "$pid" > "$2/stuck.txt" 2>&1
+    # The threads that matter: Android's main one, and Qt's.
+    awk '/^"/ { show = /sysTid='"$pid"'$|[Qq]t/ } show' "$2/stuck.txt" | cut -c1-200 | head -120
+    exit 1
+fi
 
 # Creates a vault, by touch. The positions fit the Pixel 6's screen of 1080 x 2400.
 tap() { adb shell input tap "$1" "$2"; sleep 2; }
