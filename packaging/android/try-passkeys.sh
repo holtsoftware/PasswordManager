@@ -95,13 +95,21 @@ $ui "Use in other apps" 8 || fail "The menu has no way to Android's settings"
 sleep 5
 shot settings
 adb shell dumpsys activity activities | grep -i ResumedActivity | tee /dev/stderr | grep -q com.android.settings || fail "Android's settings didn't open"
+$ui =None 5 # the app that is chosen now
+sleep 3
+shot settings-list
 $ui "=Password Manager" 5
 sleep 3
 shot settings-chosen
 for button in =Change =OK "=Turn on" =Continue; do $ui "$button" 2 && break; done
 sleep 3
 shot settings-done
-for name in credential_service credential_service_primary autofill_service; do echo "$name: $(adb shell settings get secure $name)"; done
+for name in credential_service credential_service_primary autofill_service; do
+    echo "$name: $(adb shell settings get secure $name)"
+done
+for name in credential_service autofill_service; do
+    adb shell settings get secure $name | grep -q "$app" || fail "Android's settings didn't turn on the app ($name)"
+done
 
 adb logcat -d > "$out/passkey-log.txt"
 echo "Passkeys work"
