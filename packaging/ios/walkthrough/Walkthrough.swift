@@ -161,4 +161,89 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(element("Add").exists, "The right face didn't open the vault after a wrong one")
         shot("15-unlocked-with-face")
     }
+
+    func tapField(_ name: String) {
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "identifier ENDSWITH %@", "." + name)).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "There is no field '\(name)'")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(2)
+    }
+    // Needs the vault from above, which is why its name comes later in the alphabet.
+    func testThenAutofill() throws {
+        app.launch()
+        tap("Unlock with Face ID", wait: 60)
+        sleep(5)
+        showFace(matching: true, until: element("Add"))
+        tap("Add")
+        sleep(3)
+        shot("20-new")
+        tapField("title")
+        type("zebra")
+        pressReturn()
+        tapField("usernames")
+        type("eve")
+        shot("21-filled")
+        tap("Save")
+        sleep(5) // it also has to get to the vault's folder
+        shot("22-saved")
+
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        func settingsShot(_ name: String) {
+            shot(name)
+            guard let out = ProcessInfo.processInfo.environment["OUT"] else { return }
+            try? settings.debugDescription.write(toFile: "\(out)/\(name).txt", atomically: true, encoding: .utf8)
+        }
+        func choose(_ text: String) {
+            let row = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@", text)).firstMatch
+            for _ in 1...6 where !(row.exists && row.isHittable) { settings.swipeUp(velocity: .slow) }
+            guard row.exists else { settingsShot("settings-missing"); return XCTFail("Settings has no '\(text)'") }
+            row.tap()
+            sleep(3)
+        }
+        settings.launch()
+        sleep(5)
+        choose("General")
+        settingsShot("23-general")
+        choose("AutoFill & Passwords")
+        settingsShot("24-autofill-settings")
+        let ours = settings.switches.matching(NSPredicate(format: "label CONTAINS 'Password Manager'")).firstMatch
+        XCTAssertTrue(ours.waitForExistence(timeout: 15), "iOS doesn't offer our autofill")
+        if ours.value as? String != "1" {
+            ours.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            sleep(4)
+        }
+        settingsShot("25-turned-on")
+        XCTAssertEqual(ours.value as? String, "1", "Our autofill can't be turned on")
+
+        let login = XCUIApplication(bundleIdentifier: "test.login")
+        func loginShot(_ name: String) {
+            shot(name)
+            guard let out = ProcessInfo.processInfo.environment["OUT"] else { return }
+            try? login.debugDescription.write(toFile: "\(out)/\(name).txt", atomically: true, encoding: .utf8)
+        }
+        login.launch()
+        login.textFields["User"].tap()
+        sleep(5)
+        loginShot("26-offer")
+        // Above the keyboard.
+        let offer = login.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'password' AND elementType != %d AND elementType != %d",
+            XCUIElement.ElementType.secureTextField.rawValue, XCUIElement.ElementType.staticText.rawValue)).firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 20), "The keyboard offers no passwords")
+        offer.tap()
+        sleep(6)
+        loginShot("27-autofill")
+        let search = login.searchFields.firstMatch
+        showFace(matching: true, until: search)
+        loginShot("28-unlocked")
+        XCTAssertTrue(search.exists, "The right face didn't unlock the vault for autofill")
+        search.tap()
+        sleep(2)
+        search.typeText("zebra")
+        sleep(3)
+        loginShot("29-found")
+        login.staticTexts["zebra"].firstMatch.tap()
+        let filled = login.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'user=eve length=' AND NOT label ENDSWITH '=0'")).firstMatch
+        XCTAssertTrue(filled.waitForExistence(timeout: 20), "The login wasn't filled in")
+        loginShot("30-done")
+    }
 }

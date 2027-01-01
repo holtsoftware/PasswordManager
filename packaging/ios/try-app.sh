@@ -49,10 +49,10 @@ sim terminate "$phone" $app
 
 cd "$here/walkthrough" || exit 1
 xcodegen generate --quiet || exit 1
-slow=480 # seconds. It normally takes under six minutes, so by then, record what the app is doing.
+slow=900 # seconds. It normally takes under ten minutes, so by then, record what the app is doing.
 walkthrough() { # its number
     step "Walkthrough $1"
-    TEST_RUNNER_OUT="$out" limit 900 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
+    TEST_RUNNER_OUT="$out" limit 1500 xcodebuild test -project Walkthrough.xcodeproj -scheme Walkthrough \
         -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough-$1.txt" 2>&1 &
     test=$!
     seconds=0

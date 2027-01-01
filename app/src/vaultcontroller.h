@@ -1,4 +1,5 @@
 #pragma once
+#include "keyseal.h"
 #include "clipboard.h"
 #include "entryeditor.h"
 #include "entrymodel.h"
@@ -90,6 +91,7 @@ public:
 
     // Where new vaults go, each in its own folder.
     static QString vaultsFolder();
+    static QByteArray fillList(); // for FillVaults: which vaults there are, the main one first
     QVariantList vaults() const;
     // Vaults in that folder that aren't set up on this device yet: {name, folder}
     Q_INVOKABLE QVariantList foundVaults() const;
@@ -199,7 +201,7 @@ private:
     };
     static QList<Known> known();
     void saveKnown(const QList<Known>& list);
-    QString mainVault() const;
+    static QString mainVault();
     bool closeVault();
     void setError(const QString& text);
     void setStatus(Status status);
@@ -228,12 +230,6 @@ private:
     void unlocked();
     void refresh();
     void dropKeptKey();
-    // Unlocking with a saved copy of the vault key, encrypted with a signature from the system.
-    struct SealedKey {
-        QDateTime lastPassword; // when the master password was last used
-        QByteArray challenge, sealed;
-        bool isEmpty() const { return sealed.isEmpty(); }
-    };
     bool usesSealedKey() const { return systemUnlockEnabled() && auth_->canSign(); }
     void loadSealedKey();
     void loadCategories();

@@ -2,6 +2,7 @@
 #include "clipboard.h"
 #include "keyseal.h"
 #include "vaultcontroller.h"
+#include "fillvaults.h"
 
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -20,6 +21,7 @@
 #include <QApplication>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QDirIterator>
 #include <QSettings>
 #include <QTextDocument>
 #include <QSignalSpy>
@@ -562,6 +564,96 @@ private Q_SLOTS:
         QVERIFY(!c->systemUnlockReady() && sealedKeys().isEmpty());
     }
 
+    // What autofill on an iPhone does, next to the app.
+    void fillFromAnotherProgram()
+    {
+        auto c = makeSigning();
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"Giraffe"_s);
+        e->setUsernames({u"eve"_s});
+        e->setUrls({u"https://giraffe.example"_s});
+        e->addField(u"password"_s, u"long neck"_s, true);
+        QVERIFY(e->addOtp(u"JBSWY3DPEHPK3PXP"_s));
+        QVERIFY(e->save());
+        const QString ref = e->entryId();
+        c->setSystemUnlockEnabled(true);
+        QTRY_COMPARE(sealedKeys().size(), 1);
+        c->sync();
+        idle(*c);
+        const auto files = [] {
+            QStringList out;
+            QDirIterator i(home(), QDir::Files, QDirIterator::Subdirectories);
+            while (i.hasNext())
+                out << i.next() + QString::number(i.fileInfo().size()) + i.fileInfo().lastModified().toString(Qt::ISODateWithMs);
+            out.sort();
+            return out;
+        };
+        const QStringList before = files();
+
+        const QTemporaryDir dir;
+        const QByteArray list = VaultController::fillList();
+        FillVaults f(list, VaultController::vaultsFolder(), dir.path());
+        QCOMPARE(f.name(), u"Home"_s);
+        const QByteArray secretKey = wallet.value(f.secretKeyName()), sealed = wallet.value(f.sealedKeyName());
+        QVERIFY(!secretKey.isEmpty() && !sealed.isEmpty());
+        QVERIFY(f.search(u"giraffe"_s).isEmpty() && !f.values(ref)); // locked
+        QCOMPARE(f.unlock(u"wrong password"_s, secretKey), PM_ERR_WRONG_CREDENTIALS);
+        QVERIFY(f.search(u"giraffe"_s).isEmpty());
+        QCOMPARE(f.unlock(password, secretKey), PM_OK); // though the app has it open
+        QCOMPARE(c->status(), VaultController::Unlocked);
+
+        const auto found = f.find(u"https://www.giraffe.example/login"_s);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found[0].title + found[0].username + found[0].vaultName, u"GiraffeeveHome"_s);
+        QVERIFY(f.find(u"https://giraffe.example.evil.test"_s).isEmpty() && f.find({}).isEmpty());
+        QCOMPARE(f.search(u"giraf"_s).size(), 1);
+        const auto values = f.values(found[0].ref);
+        QVERIFY(values);
+        QCOMPARE(values->username + values->password, u"evelong neck"_s);
+        QCOMPARE(values->otp.size(), 6);
+        QCOMPARE(files(), before); // it changes nothing
+        f.lock();
+        QVERIFY(!f.values(ref));
+
+        // With a face or fingerprint. It gets what has changed in the meantime.
+        e->setTitle(u"Okapi"_s);
+        QVERIFY(e->save());
+        c->sync();
+        idle(*c);
+        const auto challenge = SealedKey::fromBytes(sealed)->challenge;
+        QCOMPARE(f.unlockWithSignature(sealed, "another face"), PM_ERR_WRONG_CREDENTIALS);
+        QCOMPARE(f.unlockWithSignature("damaged", "x"), PM_ERR_NOT_FOUND);
+        const QByteArray signature = QCryptographicHash::hash(deviceKey + challenge, QCryptographicHash::Sha512);
+        QCOMPARE(f.unlockWithSignature(sealed, signature), PM_OK);
+        QCOMPARE(f.search(u"okapi"_s).size(), 1);
+        f.lock();
+
+        // After the password was changed in the app.
+        QSignalSpy changed(c.get(), &VaultController::passwordChanged);
+        c->changePassword(password, password + u"2"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 20000);
+        idle(*c);
+        c->sync();
+        idle(*c);
+        QCOMPARE(f.unlock(password + u"2"_s, secretKey), PM_OK);
+        f.lock();
+        QCOMPARE(f.unlock(password, secretKey), PM_ERR_WRONG_CREDENTIALS);
+        c->changePassword(password + u"2"_s, password);
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 2, 20000);
+
+        // A list can't lead out of the vaults' folder.
+        QVERIFY(FillVaults(R"([{"data":"../x","name":"a","folder":"Home"},{"data":"x","name":"a","folder":".."}])",
+                           VaultController::vaultsFolder(), dir.path()).isEmpty());
+        QVERIFY(FillVaults("nonsense", VaultController::vaultsFolder(), dir.path()).isEmpty());
+
+        c->trashEntry(ref);
+        c->emptyTrash();
+        c->setSystemUnlockEnabled(false);
+        idle(*c);
+    }
+
     void passwordAndSecretKey()
     {
         auto c = make();
@@ -761,6 +853,14 @@ private Q_SLOTS:
             QVERIFY(is(i, u"open"_s));
         QVERIFY(c->allVaults()); // what was shown is remembered
         QVERIFY(c->error().isEmpty());
+
+        // And so does autofill on an iPhone.
+        c->sync();
+        idle(*c);
+        const QTemporaryDir fillDir;
+        FillVaults fill(VaultController::fillList(), VaultController::vaultsFolder(), fillDir.path());
+        QCOMPARE(fill.unlock(password, wallet.value(fill.secretKeyName())), PM_OK);
+        QCOMPARE(fill.find(u"https://zebra.example"_s).value(0).vaultName, u"con"_s);
 
         // So does a fingerprint.
         c->setSystemUnlockEnabled(true);

@@ -1,15 +1,17 @@
 #include "vaultcontroller.h"
 #include "keyseal.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QHash>
 #include <QCoreApplication>
-#include <QDataStream>
 #include <QDir>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimeZone>
@@ -19,6 +21,10 @@
 #include <functional>
 #include <algorithm>
 
+#ifdef Q_OS_IOS
+QString sharedFolderOnIos(); // platform_ios.mm
+#endif
+
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 using namespace pmx;
@@ -26,7 +32,6 @@ using namespace pmx;
 namespace {
 
 constexpr int maxFailures = 5;
-constexpr int maxDaysWithoutPassword = 14;
 constexpr int minPasswordLength = 12;
 
 // This device's encrypted copies. Not the vaults themselves.
@@ -85,7 +90,7 @@ QString secretName(pm_vault* vault)
 {
     pm_id id{};
     pm_vault_get_id(vault, &id);
-    return u"secret-key-"_s + toHex(id);
+    return secretKeyName(toHex(id));
 }
 
 QByteArray toBytes(const pm_secret* s)
@@ -94,8 +99,6 @@ QByteArray toBytes(const pm_secret* s)
     return QByteArray(reinterpret_cast<const char*>(b.data), static_cast<qsizetype>(b.len));
 }
 
-QString sealedName(const QString& data) { return u"unlock-key-"_s + data; }
-constexpr quint32 sealedVersion = 1;
 
 std::shared_ptr<pm_secret> shared(Secret s) { return std::shared_ptr<pm_secret>(std::move(s)); }
 
@@ -228,6 +231,16 @@ void VaultController::signInToOneDrive()
     });
 }
 
+// Autofill on iOS is a program of its own.
+static void shareFillList()
+{
+#ifdef Q_OS_IOS
+    QSaveFile file(sharedFolderOnIos() + u"/autofill.json"_s);
+    if (!file.open(QIODevice::WriteOnly) || file.write(VaultController::fillList()) < 0 || !file.commit())
+        qWarning("Autofill won't know about the vaults: %s", qPrintable(file.errorString()));
+#endif
+}
+
 std::function<pm_status(pm_storage**)> VaultController::storageFor(const QString& folder) const
 {
     if (folder == u"onedrive:")
@@ -235,7 +248,25 @@ std::function<pm_status(pm_storage**)> VaultController::storageFor(const QString
     return [folder](pm_storage** out) { return pm_storage_open_folder(Text(folder), out); };
 }
 
-QString VaultController::vaultsFolder() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/Vaults"_s; }
+QString VaultController::vaultsFolder()
+{
+#ifdef Q_OS_IOS
+    return sharedFolderOnIos() + u"/Vaults"_s;
+#else
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/Vaults"_s;
+#endif
+}
+
+QByteArray VaultController::fillList()
+{
+    auto list = known();
+    std::ranges::stable_partition(list, [main = mainVault()](const Known& k) { return k.data == main; });
+    QJsonArray out;
+    for (const Known& k : std::as_const(list))
+        if (const QString folder = toSavedFolder(k.folder); folder != u"onedrive:" && !QDir::isAbsolutePath(folder))
+            out << QJsonObject{{u"data"_s, k.data}, {u"name"_s, k.name}, {u"folder"_s, folder}};
+    return QJsonDocument(out).toJson(QJsonDocument::Compact);
+}
 
 QList<VaultController::Known> VaultController::known()
 {
@@ -263,11 +294,12 @@ void VaultController::saveKnown(const QList<Known>& list)
     }
     s.endArray();
     s.sync();
+    shareFillList();
     Q_EMIT vaultsChanged();
 }
 
 // The first one, unless the user chose another.
-QString VaultController::mainVault() const
+QString VaultController::mainVault()
 {
     const auto list = known();
     const QString chosen = QSettings().value(u"mainVault"_s).toString();
@@ -429,6 +461,7 @@ void VaultController::setMainVault(const QString& id)
     if (busy_ || opening_ || status_ != Unlocked || !open_.contains(id) || id == before)
         return;
     QSettings().setValue(u"mainVault"_s, id);
+    shareFillList();
     if (auto* old = openVault(before)) // only one vault should be able to open the others
         for (const OpenVault& v : openVaults()) {
             pm_id other{};
@@ -834,7 +867,7 @@ void VaultController::dropKeptKey()
     keptKey_.reset();
     if (!sealedKey_.isEmpty()) {
         sealedKey_ = {};
-        store_->remove(sealedName(data_));
+        store_->remove(SealedKey::name(data_));
     }
     Q_EMIT systemUnlockChanged();
 }
@@ -852,7 +885,7 @@ void VaultController::setSystemUnlockEnabled(bool enabled)
         sealedKey_ = {};
         if (auth_->canSign())
             for (const Known& k : known())
-                store_->remove(sealedName(k.data));
+                store_->remove(SealedKey::name(k.data));
     } else if (status_ == Unlocked) {
         makeSealedKey();
     }
@@ -861,11 +894,9 @@ void VaultController::setSystemUnlockEnabled(bool enabled)
 
 bool VaultController::systemUnlockReady() const
 {
-    if (usesSealedKey()) {
-        const qint64 days = sealedKey_.lastPassword.daysTo(QDateTime::currentDateTimeUtc());
-        return status_ == Locked && vault_ && !sealedKey_.isEmpty() && days >= 0 && days < maxDaysWithoutPassword;
-    }
-    return status_ == Locked && keptKey_ && lastPassword_.daysTo(QDateTime::currentDateTimeUtc()) < maxDaysWithoutPassword;
+    if (usesSealedKey())
+        return status_ == Locked && vault_ && sealedKey_.usable();
+    return status_ == Locked && keptKey_ && lastPassword_.daysTo(QDateTime::currentDateTimeUtc()) < SealedKey::maxDaysWithoutPassword;
 }
 
 void VaultController::unlockWithSystem()
@@ -906,30 +937,20 @@ void VaultController::loadSealedKey()
     sealedKey_ = {};
     if (!usesSealedKey())
         return;
-    store_->read(sealedName(data_), [this, data = data_](const QByteArray& bytes, const QString& error) {
+    store_->read(SealedKey::name(data_), [this, data = data_](const QByteArray& bytes, const QString& error) {
         if (!error.isEmpty() || data != data_ || !sealedKey_.isEmpty() || !usesSealedKey())
             return;
-        QDataStream s(bytes);
-        s.setVersion(QDataStream::Qt_6_5);
-        quint32 version = 0;
-        qint64 time = 0;
-        SealedKey k;
-        s >> version >> time >> k.challenge >> k.sealed;
-        if (s.status() != QDataStream::Ok || version != sealedVersion)
+        const auto saved = SealedKey::fromBytes(bytes);
+        if (!saved)
             return;
-        k.lastPassword = QDateTime::fromSecsSinceEpoch(time, QTimeZone::UTC);
-        sealedKey_ = k;
+        sealedKey_ = *saved;
         Q_EMIT systemUnlockChanged();
     });
 }
 
 void VaultController::saveSealedKey()
 {
-    QByteArray bytes;
-    QDataStream s(&bytes, QIODevice::WriteOnly);
-    s.setVersion(QDataStream::Qt_6_5);
-    s << sealedVersion << sealedKey_.lastPassword.toSecsSinceEpoch() << sealedKey_.challenge << sealedKey_.sealed;
-    store_->write(sealedName(data_), bytes, [](const QString&) {}); // without it, the master password still works
+    store_->write(SealedKey::name(data_), sealedKey_.toBytes(), [](const QString&) {}); // without it, the master password still works
 }
 
 // Doesn't set `busy`: a prompt that nobody answers must not keep the vault from locking.

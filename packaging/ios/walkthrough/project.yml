@@ -3,15 +3,25 @@ name: Walkthrough
 options:
   deploymentTarget: { iOS: "17.0" }
 targets:
+  Login: # a page to fill a login in
+    type: application
+    platform: iOS
+    sources: [Login.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: test.login
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      CODE_SIGNING_ALLOWED: NO
   Walkthrough:
     type: bundle.ui-testing
     platform: iOS
     sources: [Walkthrough.swift]
+    dependencies: [{ target: Login }] # so that it gets installed
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: test.walkthrough
       GENERATE_INFOPLIST_FILE: YES
       CODE_SIGNING_ALLOWED: NO
 schemes:
   Walkthrough:
-    build: { targets: { Walkthrough: [test] } }
+    build: { targets: { Login: [build, test], Walkthrough: [test] } }
     test: { targets: [Walkthrough] }

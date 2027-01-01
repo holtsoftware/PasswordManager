@@ -1,6 +1,9 @@
 #include "keyseal.h"
 
+#include <QDataStream>
+#include <QIODevice>
 #include <QMessageAuthenticationCode>
+#include <QTimeZone>
 #include <memory>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -68,4 +71,35 @@ QByteArray openSealedKey(const QByteArray& sealed, const QByteArray& secret, con
     if (!ok)
         wipe(value);
     return value;
+}
+
+static constexpr quint32 sealedVersion = 1;
+
+bool SealedKey::usable() const
+{
+    const qint64 days = lastPassword.daysTo(QDateTime::currentDateTimeUtc());
+    return !isEmpty() && days >= 0 && days < maxDaysWithoutPassword;
+}
+
+QByteArray SealedKey::toBytes() const
+{
+    QByteArray bytes;
+    QDataStream s(&bytes, QIODevice::WriteOnly);
+    s.setVersion(QDataStream::Qt_6_5);
+    s << sealedVersion << lastPassword.toSecsSinceEpoch() << challenge << sealed;
+    return bytes;
+}
+
+std::optional<SealedKey> SealedKey::fromBytes(const QByteArray& bytes)
+{
+    QDataStream s(bytes);
+    s.setVersion(QDataStream::Qt_6_5);
+    quint32 version = 0;
+    qint64 time = 0;
+    SealedKey k;
+    s >> version >> time >> k.challenge >> k.sealed;
+    if (s.status() != QDataStream::Ok || version != sealedVersion)
+        return {};
+    k.lastPassword = QDateTime::fromSecsSinceEpoch(time, QTimeZone::UTC);
+    return k;
 }

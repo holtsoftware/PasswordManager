@@ -1,14 +1,16 @@
 #include "platform.h"
 
+#include "keychain_ios.h"
 #include "keyseal.h"
 #include "recoverysheet.h"
 
 #include <BreezeIcons>
 #include <QCoreApplication>
 #include <QIcon>
-#include <QMessageAuthenticationCode>
+#include <QDir>
 #include <QPointer>
 #include <QQuickStyle>
+#include <QStandardPaths>
 #include <QTimer>
 #include <atomic>
 #include <memory>
@@ -22,46 +24,26 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-NSString* const service = @"io.github.holtsoftware.passwordmanager";
-
-QString message(OSStatus status)
-{
-    return QString::fromNSString((__bridge_transfer NSString*)SecCopyErrorMessageString(status, nullptr));
-}
-
-NSMutableDictionary* item(const QString& name)
-{
-    return [@{
-        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService: service,
-        (__bridge id)kSecAttrAccount: name.toNSString(),
-    } mutableCopy];
-}
-
 // Keychain items that stay on this device: they aren't in backups or iCloud.
 class KeychainStore : public SecretStore {
 public:
     void write(const QString& name, const QByteArray& value, std::function<void(QString)> done) override
     {
-        SecItemDelete((__bridge CFDictionaryRef)item(name));
-        NSMutableDictionary* add = item(name);
+        SecItemDelete((__bridge CFDictionaryRef)keychain::item(name));
+        NSMutableDictionary* add = keychain::item(name);
         add[(__bridge id)kSecValueData] = value.toNSData();
         add[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
         const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, nullptr);
-        const QString error = status == errSecSuccess ? QString() : message(status);
+        const QString error = status == errSecSuccess ? QString() : keychain::message(status);
         QTimer::singleShot(0, [done, error] { done(error); });
     }
     void read(const QString& name, std::function<void(QByteArray, QString)> done) override
     {
-        NSMutableDictionary* query = item(name);
-        query[(__bridge id)kSecReturnData] = @YES;
-        CFTypeRef found = nullptr;
-        const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
-        const QByteArray value = status == errSecSuccess ? QByteArray::fromNSData((__bridge_transfer NSData*)found) : QByteArray();
-        const QString error = status == errSecSuccess ? QString() : message(status);
+        QString error;
+        const QByteArray value = keychain::read(name, &error);
         QTimer::singleShot(0, [done, value, error] { done(value, error); });
     }
-    void remove(const QString& name) override { SecItemDelete((__bridge CFDictionaryRef)item(name)); }
+    void remove(const QString& name) override { SecItemDelete((__bridge CFDictionaryRef)keychain::item(name)); }
 };
 
 // Face ID and Touch ID. They release a random secret from the Keychain, which "signs" the challenge.
@@ -87,11 +69,7 @@ public:
     bool canSign() override { return true; }
     void authenticate(std::function<void(bool)> done) override
     {
-        NSString* const why = reason();
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            const bool ok = confirm([[LAContext alloc] init], why);
-            QMetaObject::invokeMethod(qApp, [done, ok] { done(ok); }, Qt::QueuedConnection);
-        });
+        signature("confirm", true, [done](const QByteArray& s) { done(!s.isEmpty()); });
     }
     void signature(const QByteArray& challenge, bool create, std::function<void(QByteArray)> done) override
     {
@@ -99,7 +77,7 @@ public:
         // Unlike a lambda, a block doesn't copy what a reference refers to, and the caller's value is gone by then.
         const QByteArray copy = challenge;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ // it waits for the user
-            QByteArray result = sign(copy, create, why);
+            QByteArray result = keychain::sign(copy, create, why);
             QMetaObject::invokeMethod(qApp, [done, result] { done(result); }, Qt::QueuedConnection);
         });
     }
@@ -126,80 +104,6 @@ private:
     }
     static NSString* reason() { return QCoreApplication::translate("Platform", "Unlock your vault").toNSString(); }
 
-    static bool makeSecret()
-    {
-        // Gone if the enrolled faces or fingerprints change, or the passcode is turned off.
-        SecAccessControlRef access = SecAccessControlCreateWithFlags(nullptr, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-                                                                     kSecAccessControlBiometryCurrentSet, nullptr);
-        QByteArray secret = randomBytes(32);
-        if (!access || secret.isEmpty())
-            return false;
-        NSMutableDictionary* add = item(u"unlock"_s);
-        add[(__bridge id)kSecAttrAccessControl] = (__bridge_transfer id)access;
-        add[(__bridge id)kSecValueData] = secret.toNSData();
-        wipe(secret);
-        const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, nullptr);
-        if (status != errSecSuccess)
-            qWarning("Keychain: %s", qPrintable(message(status)));
-        return status == errSecSuccess;
-    }
-    static bool secretExists()
-    {
-        LAContext* context = [[LAContext alloc] init];
-        context.interactionNotAllowed = YES; // only look, without asking the user
-        NSMutableDictionary* query = item(u"unlock"_s);
-        query[(__bridge id)kSecUseAuthenticationContext] = context;
-        const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, nullptr);
-        return status != errSecItemNotFound;
-    }
-    static bool confirm(LAContext* context, NSString* why) // waits for the user, so never on the main thread
-    {
-        __block bool confirmed = false;
-        dispatch_semaphore_t answered = dispatch_semaphore_create(0);
-        [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-                localizedReason:why
-                          reply:^(BOOL ok, NSError* error) {
-                              confirmed = ok;
-                              if (!ok)
-                                  qWarning("Face ID or Touch ID: %s", qPrintable(QString::fromNSString(error.description)));
-                              dispatch_semaphore_signal(answered);
-                          }];
-        dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
-        return confirmed;
-    }
-    static QByteArray sign(const QByteArray& challenge, bool create, NSString* why)
-    {
-        // Without the secret, answer with a signature that doesn't fit, so the app discards what was made with the lost one.
-        if (!create && !secretExists())
-            return randomBytes(32);
-        LAContext* context = [[LAContext alloc] init];
-        if (!confirm(context, why))
-            return {};
-        // The Keychain checks this itself too, and accepts the answer just given.
-        NSMutableDictionary* query = item(u"unlock"_s);
-        query[(__bridge id)kSecReturnData] = @YES;
-        query[(__bridge id)kSecUseAuthenticationContext] = context;
-        CFTypeRef found = nullptr;
-        OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
-        if (status == errSecItemNotFound) {
-            if (!create) {
-                qWarning("Keychain: the key for Face ID or Touch ID can't be read anymore");
-                return randomBytes(32);
-            }
-            if (!makeSecret())
-                return {};
-            status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
-        }
-        if (status != errSecSuccess) {
-            qWarning("Keychain: %s", qPrintable(message(status)));
-            return {};
-        }
-        QByteArray secret = QByteArray::fromNSData((__bridge_transfer NSData*)found);
-        const QByteArray result = QMessageAuthenticationCode::hash(challenge, secret, QCryptographicHash::Sha256);
-        wipe(secret);
-        return result;
-    }
-
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     id observer_ = nil;
 };
@@ -221,7 +125,24 @@ void setUpStyle()
     qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#d3e4f5");
 }
 
-void setUpAutofill(VaultController*) {} // on iOS, that's an app extension of its own
+void setUpAutofill(VaultController*) {} // on iOS, that's a program of its own: app/ios/autofill
+
+// Where the vaults are. Only their folders and nothing that gets locked: iOS ends apps that hold a lock there while
+// they are paused.
+QString sharedFolderOnIos()
+{
+    static const QString folder = [] {
+        QString shared = groupFolderOnIos();
+        if (shared.isEmpty()) {
+            qWarning("There is no shared folder, so autofill won't work");
+            return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        }
+        shared += u"/PasswordManager"_s;
+        QDir().mkpath(shared);
+        return shared;
+    }();
+    return folder;
+}
 
 void watchScreenLock(QObject* context, std::function<void()> locked)
 {

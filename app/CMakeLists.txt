@@ -10,6 +10,7 @@ qt_add_qml_module(pmapp
         src/clipboard.cpp src/clipboard.h
         src/entryeditor.cpp src/entryeditor.h
         src/entrymodel.cpp src/entrymodel.h
+        src/fillvaults.cpp src/fillvaults.h
         src/keyseal.cpp src/keyseal.h
         src/onedrive.cpp src/onedrive.h
         src/platform.h
@@ -46,8 +47,8 @@ if(WIN32)
     target_link_libraries(pmapp PRIVATE KF6::BreezeIcons crypt32 wtsapi32 runtimeobject)
 elseif(IOS)
     enable_language(OBJCXX)
-    target_sources(pmapp PRIVATE src/platform_ios.mm)
-    set_source_files_properties(src/platform_ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_sources(pmapp PRIVATE src/keychain_ios.h src/keychain_ios.mm src/platform_ios.mm)
+    set_source_files_properties(src/keychain_ios.mm src/platform_ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(pmapp PRIVATE KF6::BreezeIcons "-framework LocalAuthentication" "-framework Security"
         "-framework UIKit" "-framework UniformTypeIdentifiers")
 elseif(ANDROID)
@@ -94,10 +95,53 @@ if(IOS)
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
         QT_QML_IMPORT_PATH "${CMAKE_CURRENT_BINARY_DIR};${PM_QML_IMPORT_PATH}")
-    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator") # apps there aren't signed, but the Keychain wants to know whose items they are
-        set(entitlements ${CMAKE_CURRENT_SOURCE_DIR}/ios/Simulator.entitlements)
-        target_link_options(passwordmanager PRIVATE "LINKER:-sectcreate,__TEXT,__entitlements,${entitlements}")
-        set_property(TARGET passwordmanager APPEND PROPERTY LINK_DEPENDS ${entitlements})
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(PM_IOS_TEAM SIMULATOR)
+        set(PM_IOS_PLATFORM iPhoneSimulator)
+    else()
+        set(PM_IOS_TEAM "" CACHE STRING "Team ID of the Apple developer account")
+        set(PM_IOS_PLATFORM iPhoneOS)
+    endif()
+
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET 17.0)
+    endif()
+
+    # Autofill, which iOS runs as a program of its own.
+    add_executable(autofill MACOSX_BUNDLE ios/autofill/Autofill.mm
+        src/fillvaults.cpp src/fillvaults.h src/keychain_ios.h src/keychain_ios.mm src/keyseal.cpp src/keyseal.h)
+    set_source_files_properties(ios/autofill/Autofill.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_include_directories(autofill PRIVATE src)
+    target_compile_options(autofill PRIVATE -fapplication-extension)
+    target_link_options(autofill PRIVATE -fapplication-extension -e _NSExtensionMain -dead_strip)
+    target_link_libraries(autofill PRIVATE pmcore Qt6::Core OpenSSL::Crypto "-framework AuthenticationServices"
+        "-framework Foundation" "-framework LocalAuthentication" "-framework Security" "-framework UIKit")
+    set_target_properties(autofill PROPERTIES
+        BUNDLE_EXTENSION appex
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/autofill/Info.plist.in)
+
+    # What both are allowed to do: share the vaults' folder and the Keychain items, and fill in logins.
+    foreach(target passwordmanager autofill)
+        set(id io.github.holtsoftware.passwordmanager)
+        if(target STREQUAL autofill)
+            string(APPEND id .autofill)
+        endif()
+        set(entitlements ${CMAKE_CURRENT_BINARY_DIR}/${target}.entitlements)
+        configure_file(ios/Entitlements.plist.in ${entitlements})
+        if(PM_IOS_PLATFORM STREQUAL iPhoneSimulator) # there, they are a part of the program instead of its signature
+            target_link_options(${target} PRIVATE "LINKER:-sectcreate,__TEXT,__entitlements,${entitlements}")
+            set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${entitlements})
+        endif()
+    endforeach()
+    add_dependencies(passwordmanager autofill)
+    set(plugin $<TARGET_BUNDLE_DIR:passwordmanager>/PlugIns/autofill.appex)
+    add_custom_command(TARGET passwordmanager POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${plugin}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:autofill> ${plugin})
+    if(PM_IOS_PLATFORM STREQUAL iPhoneSimulator) # for a phone, it has to be signed with the developer's certificate
+        add_custom_command(TARGET passwordmanager POST_BUILD
+            COMMAND codesign --force --sign - ${plugin}
+            COMMAND codesign --force --sign - $<TARGET_BUNDLE_DIR:passwordmanager>)
     endif()
     return() # Qt is linked in here, and its plugins are found by looking through our QML files
 endif()
