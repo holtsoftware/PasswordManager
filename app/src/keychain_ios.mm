@@ -67,20 +67,29 @@ static bool secretExists()
     return status != errSecItemNotFound;
 }
 
-static bool confirm(LAContext* context, NSString* why) // waits for the user, so never on the main thread
+// Waits for the user, so never on the main thread.
+static bool confirm(LAContext* context, NSString* why)
 {
-    __block bool confirmed = false;
-    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
-    [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-            localizedReason:why
-                      reply:^(BOOL ok, NSError* error) {
-                          confirmed = ok;
-                          if (!ok)
-                              qWarning("Face ID or Touch ID: %s", qPrintable(QString::fromNSString(error.description)));
-                          dispatch_semaphore_signal(answered);
-                      }];
-    dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
-    return confirmed;
+    // iOS gives up with this undocumented error if its own prompt doesn't show within five seconds, which happens when
+    // the device is busy. Nobody has refused anything then, so ask again.
+    constexpr NSInteger promptDidNotShow = -1000;
+    for (int attempt = 1;; ++attempt) {
+        __block bool confirmed = false;
+        __block NSInteger code = 0;
+        dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+                localizedReason:why
+                          reply:^(BOOL ok, NSError* error) {
+                              confirmed = ok;
+                              code = error.code;
+                              if (!ok)
+                                  qWarning("Face ID or Touch ID: %s", qPrintable(QString::fromNSString(error.description)));
+                              dispatch_semaphore_signal(answered);
+                          }];
+        dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
+        if (confirmed || code != promptDidNotShow || attempt == 3)
+            return confirmed;
+    }
 }
 
 QByteArray sign(const QByteArray& challenge, bool create, NSString* why)

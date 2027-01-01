@@ -131,7 +131,7 @@ final class Walkthrough: XCTestCase {
         if allow.waitForExistence(timeout: 10) { allow.tap() } // iOS asks once whether the app may use it
         sleep(5)
         shot("10-asking-first-time")
-        showFace(matching: true)
+        for _ in 1...4 { showFace(matching: true) } // ignored unless it is being asked for, which can take a while
         shot("11-face-id-on")
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'set up'")).firstMatch.exists,
                        "Face ID couldn't be turned on")
