@@ -569,6 +569,80 @@ TEST_CASE("C API: categories moved into each other on two devices don't disappea
     CHECK(top[0] == top[1]);
 }
 
+TEST_CASE("C API: a main vault opens the vaults that are linked to it")
+{
+    Folder f, g, h;
+    Device main(f, "main"), phone(f, "phone"), other(g, "other"), stranger(h, "stranger");
+    Secret main_key, other_key, stranger_key;
+    main.create(main_key);
+    other.create(other_key);
+    stranger.create(stranger_key);
+    other.add("Inside");
+    CHECK(pm_vault_link(main.vault, main.vault) == PM_ERR_INVALID_ARG);
+    REQUIRE(pm_vault_link(main.vault, other.vault) == PM_OK);
+    REQUIRE(pm_vault_link(main.vault, other.vault) == PM_OK);
+    CHECK((main.count() == 0 && main.count(pm_vault_list_trash) == 0)); // never shown as an entry
+
+    REQUIRE(pm_vault_lock(other.vault) == PM_OK);
+    CHECK(pm_vault_link(main.vault, other.vault) == PM_ERR_LOCKED);
+    REQUIRE(pm_vault_unlock_linked(main.vault, other.vault) == PM_OK);
+    CHECK(other.count() == 1);
+    REQUIRE(pm_vault_lock(stranger.vault) == PM_OK);
+    CHECK(pm_vault_unlock_linked(main.vault, stranger.vault) == PM_ERR_NOT_FOUND);
+
+    // Another password for the other vault changes nothing here.
+    REQUIRE(pm_vault_change_password(other.vault, Pass("password"), other_key, Pass("a new password")) == PM_OK);
+    REQUIRE(pm_vault_lock(other.vault) == PM_OK);
+    REQUIRE(pm_vault_unlock_linked(main.vault, other.vault) == PM_OK);
+
+    // A new vault key does, until it is linked again.
+    REQUIRE(pm_vault_replace_vault_key(other.vault, Pass("a new password"), other_key) == PM_OK);
+    REQUIRE(pm_vault_lock(other.vault) == PM_OK);
+    CHECK(pm_vault_unlock_linked(main.vault, other.vault) == PM_ERR_WRONG_CREDENTIALS);
+    REQUIRE(pm_vault_unlock(other.vault, Pass("a new password"), other_key) == PM_OK);
+    REQUIRE(pm_vault_link(main.vault, other.vault) == PM_OK);
+
+    // It works on the user's other devices too.
+    main.sync();
+    phone.open(main_key);
+    phone.sync();
+    REQUIRE(pm_vault_lock(other.vault) == PM_OK);
+    REQUIRE(pm_vault_unlock_linked(phone.vault, other.vault) == PM_OK);
+
+    pm_id id{};
+    REQUIRE(pm_vault_get_id(other.vault, &id) == PM_OK);
+    REQUIRE(pm_vault_unlink(main.vault, &id) == PM_OK);
+    CHECK(pm_vault_unlink(main.vault, &id) == PM_ERR_NOT_FOUND);
+    REQUIRE(pm_vault_lock(other.vault) == PM_OK);
+    CHECK(pm_vault_unlock_linked(main.vault, other.vault) == PM_ERR_NOT_FOUND);
+    main.sync();
+    phone.sync();
+    CHECK(pm_vault_unlock_linked(phone.vault, other.vault) == PM_ERR_NOT_FOUND);
+
+    REQUIRE(pm_vault_lock(main.vault) == PM_OK);
+    CHECK(pm_vault_unlock_linked(main.vault, other.vault) == PM_ERR_LOCKED);
+    CHECK(pm_vault_unlock_linked(nullptr, other.vault) == PM_ERR_INVALID_ARG);
+}
+
+TEST_CASE("C API: search results from several vaults can be merged by their score")
+{
+    Folder f;
+    Device d(f, "a");
+    Secret key;
+    d.create(key);
+    d.add("Bank");
+    d.add("My bank account");
+    List list;
+    pm_summary first{}, second{};
+    REQUIRE(pm_vault_search(d.vault, str("bank"), 0, list.out()) == PM_OK);
+    REQUIRE(pm_list_get(list, 0, &first) == PM_OK);
+    REQUIRE(pm_list_get(list, 1, &second) == PM_OK);
+    CHECK((text(first.title) == "Bank" && first.score > second.score && second.score > 0));
+    REQUIRE(pm_vault_list(d.vault, list.out()) == PM_OK);
+    REQUIRE(pm_list_get(list, 0, &first) == PM_OK);
+    CHECK(first.score == 0);
+}
+
 TEST_CASE("C API: templates give new entries their fields, and never take secrets from an entry")
 {
     Folder f;

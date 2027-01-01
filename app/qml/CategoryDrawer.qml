@@ -83,6 +83,45 @@ Kirigami.OverlayDrawer {
 
     contentItem: ColumnLayout {
         spacing: 0
+        RowLayout {
+            Layout.margins: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
+            Controls.ComboBox {
+                id: vaultBox
+                objectName: "vaultBox"
+                Layout.fillWidth: true
+                textRole: "name"
+                model: (Vault.vaults.length > 1 ? [{ vaultId: "all", name: qsTr("All vaults"), open: true, everything: true }] : []).concat(Vault.vaults)
+                readonly property int wanted: model.findIndex(v => Vault.allVaults ? v.vaultId === "all" : v.current ?? false)
+                // Not a binding: a ComboBox also changes this by itself, such as when its list changes.
+                function update() { currentIndex = wanted; }
+                onWantedChanged: update()
+                onModelChanged: Qt.callLater(update)
+                Component.onCompleted: update()
+                Accessible.name: qsTr("Vault")
+                onActivated: index => {
+                    const id = model[index].vaultId;
+                    update(); // it only changes once the vault is shown
+                    applicationWindow().chooseVault(id);
+                }
+                delegate: Controls.ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    highlighted: vaultBox.highlightedIndex === index
+                    icon.name: modelData.everything ? "folder-stash" : modelData.open ? "folder" : "folder-locked"
+                    text: modelData.name
+                }
+            }
+            Controls.ToolButton {
+                icon.name: "list-add"
+                display: Controls.AbstractButton.IconOnly
+                text: qsTr("Add a vault…")
+                enabled: Vault.canAddVault
+                onClicked: applicationWindow().leave(() => Vault.addAnother())
+            }
+        }
+        Kirigami.Separator { Layout.fillWidth: true }
         Controls.ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -116,7 +155,12 @@ Kirigami.OverlayDrawer {
                     highlighted: Vault.category === modelData.categoryId
                     onClicked: drawer.choose(modelData.categoryId)
                     onToggled: drawer.toggle(modelData.categoryId)
-                    function showMenu() { menu.category = modelData; menu.popup(); }
+                    function showMenu() {
+                        if (Vault.allVaults)
+                            return; // it can stand for categories of several vaults
+                        menu.category = modelData;
+                        menu.popup();
+                    }
                     onPressAndHold: showMenu()
                     TapHandler { acceptedButtons: Qt.RightButton; onTapped: item.showMenu() }
                 }
@@ -124,6 +168,7 @@ Kirigami.OverlayDrawer {
         }
         Kirigami.Separator { Layout.fillWidth: true }
         RowLayout {
+            visible: !Vault.allVaults
             Layout.margins: Kirigami.Units.smallSpacing
             Controls.ToolButton {
                 Layout.fillWidth: true

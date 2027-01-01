@@ -142,6 +142,14 @@ PM_API pm_status pm_vault_replace_vault_key(pm_vault* vault, const pm_secret* pa
 PM_API pm_status pm_vault_export_key(pm_vault* vault, pm_secret** out);
 PM_API pm_status pm_vault_unlock_with_key(pm_vault* vault, const pm_secret* key);
 
+/* A main vault can keep the keys of other vaults, so that unlocking it is enough to open them too. Whoever can open
+ * the main vault can then open the others. Changing another vault's master password doesn't affect this. */
+PM_API pm_status pm_vault_link(pm_vault* main, pm_vault* other); /* both unlocked. Also updates a saved key */
+/* PM_ERR_NOT_FOUND if it isn't linked. PM_ERR_WRONG_CREDENTIALS if its vault key was replaced: unlock it once
+ * with its master password, and link it again. */
+PM_API pm_status pm_vault_unlock_linked(pm_vault* main, pm_vault* other);
+PM_API pm_status pm_vault_unlink(pm_vault* main, const pm_id* other);
+
 /* The secret key as text: PM1- and 8 groups of 7 characters, with a checksum. */
 PM_API pm_status pm_secret_key_format(const pm_secret* key, pm_secret** out_text);
 PM_API pm_status pm_secret_key_parse(const pm_secret* text, pm_secret** out_key);
@@ -168,6 +176,7 @@ typedef struct {
     pm_str type, title, username, url; /* the first username and URL */
     pm_id category;                    /* the category this is in. All zero for none */
     int64_t modified_ms;               /* since 1970, UTC */
+    int32_t score;                     /* how well it matches a search, to merge several results. Or 0 */
 } pm_summary;
 
 PM_API pm_status pm_vault_list(pm_vault* vault, pm_list** out);       /* by title */

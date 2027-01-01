@@ -551,6 +551,7 @@ private Q_SLOTS:
         unlockWithPassword(*c);
         QTRY_COMPARE(sealedKeys().size(), 1);
         idle(*c);
+        c->lock();
         c->addAnother();
         QCOMPARE(c->status(), VaultController::Setup);
         QCOMPARE(sealedKeys().size(), 1);
@@ -636,57 +637,172 @@ private Q_SLOTS:
     {
         auto c = make();
         const auto id = [&](int i) { return c->vaults().at(i).toMap().value(u"vaultId"_s).toString(); };
+        const auto is = [&](int i, const QString& what) { return c->vaults().at(i).toMap().value(what).toBool(); };
         c->unlock(password);
         QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
-        std::unique_ptr<EntryEditor> old(c->openEntry(c->entries()->index(0).data(EntryModel::IdRole).toString()));
-        QVERIFY(old);
-        c->sync(); // still running when the vault is closed
-        c->addAnother();
-        QCOMPARE(c->status(), VaultController::Setup);
-        QVERIFY(c->name().isEmpty() && c->entries()->rowCount() == 0);
-        QVERIFY(!old->save()); // from a closed vault
-        c->cancelAdding();
-        QCOMPARE(c->status(), VaultController::Locked);
+        QVERIFY(is(0, u"main"_s) && is(0, u"open"_s) && is(0, u"current"_s));
         QCOMPARE(c->name(), u"Home"_s);
-        idle(*c);
-        QTRY_VERIFY(c->error().isEmpty()); // not "in use" by ourselves
 
+        // Adding one keeps the others open.
+        c->addAnother();
+        QVERIFY(c->isAdding());
+        QCOMPARE(c->status(), VaultController::Unlocked);
+        c->cancelAdding();
+        QVERIFY(!c->isAdding());
         c->addAnother();
         c->addExistingVault(QUrl::fromLocalFile(home()), password, key_);
         QVERIFY(c->error().contains(u"already"));
-        c->createVault(u"Home"_s, password); // the same name gets its own folder
-        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        const QString otherPassword = u"a different password"_s;
+        c->createVault(u"Home"_s, otherPassword); // the same name gets its own folder
+        QTRY_VERIFY_WITH_TIMEOUT(!c->isAdding(), 20000);
         c->closeRecoveryKey();
         QVERIFY(QFile::exists(home() + u" 2/vault.meta"_s));
+        QVERIFY(is(1, u"current"_s) && is(1, u"open"_s) && !is(1, u"main"_s));
         QCOMPARE(c->entries()->rowCount(), 0);
         c->addAnother();
-        c->createVault(u"../a/b: *\u00e9?"_s, password); // can't escape the folder
-        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->createVault(u"../a/b: *\u00e9?"_s, otherPassword); // can't escape the folder
+        QTRY_VERIFY_WITH_TIMEOUT(!c->isAdding(), 20000);
         c->closeRecoveryKey();
         QCOMPARE(c->name(), u"../a/b: *\u00e9?"_s);
         QVERIFY(QFile::exists(VaultController::vaultsFolder() + u"/___a_b_ _\u00e9_/vault.meta"_s));
         c->addAnother();
-        c->createVault(u"con"_s, password); // a name that Windows doesn't allow
-        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        c->createVault(u"con"_s, otherPassword); // a name that Windows doesn't allow
+        QTRY_VERIFY_WITH_TIMEOUT(!c->isAdding(), 20000);
         c->closeRecoveryKey();
         QVERIFY(QDir(VaultController::vaultsFolder() + u"/Vault con"_s).exists());
         QCOMPARE(c->vaults().size(), 4);
-
-        c->setSystemUnlockEnabled(true);
-        c->selectVault(u"nonsense"_s);
-        QCOMPARE(c->status(), VaultController::Unlocked);
-        c->selectVault(id(1));
-        QCOMPARE(c->status(), VaultController::Locked);
-        QVERIFY(!c->systemUnlockReady()); // a fingerprint never opens a different vault
-        c->setSystemUnlockEnabled(false);
         idle(*c);
-        c.reset();
-        c = make(); // the choice is remembered
-        QVERIFY(c->vaults().at(1).toMap().value(u"current"_s).toBool());
+
+        // Items from all of them, with the vault each is from. Categories with the same name are shown as one.
+        QCOMPARE(c->name(), u"con"_s);
+        QVERIFY(c->saveCategory({}, u"Work"_s, {}));
+        c->setCategory(c->categories().at(0).toMap()[u"categoryId"_s].toString());
+        std::unique_ptr<EntryEditor> e(c->newEntry());
+        e->setTitle(u"Zebra con"_s);
+        e->setUrls({u"https://zebra.example"_s});
+        e->addField(u"password"_s, u"from con"_s, true);
+        QVERIFY(e->save());
+        const QString inCon = e->entryId();
         c->selectVault(id(0));
+        QCOMPARE(c->name(), u"Home"_s);
+        QVERIFY(c->category().isEmpty());
+        QVERIFY(c->saveCategory({}, u"work"_s, {}));
+        c->setCategory(c->categories().at(0).toMap()[u"categoryId"_s].toString());
+        e.reset(c->newEntry());
+        e->setTitle(u"Zebra home"_s);
+        QVERIFY(e->save());
+        const QString inHome = e->entryId();
+        const int atHome = c->entries()->rowCount();
+        QCOMPARE(atHome, 1);
+        c->selectVault(u"all"_s);
+        QVERIFY(c->allVaults());
+        QCOMPARE(c->categories().size(), 1);
+        QCOMPARE(c->categories().at(0).toMap()[u"count"_s].toInt(), 2);
+        c->setCategory(c->categories().at(0).toMap()[u"categoryId"_s].toString());
+        const auto shown = [&] {
+            QStringList out;
+            for (int i = 0; i < c->entries()->rowCount(); ++i)
+                out << c->entries()->index(i).data(EntryModel::TitleRole).toString() + u'@' + c->entries()->index(i).data(EntryModel::VaultRole).toString();
+            return out.join(u',');
+        };
+        QCOMPARE(shown(), u"Zebra con@con,Zebra home@Home"_s);
+        QVERIFY(!c->saveCategory({}, u"x"_s, {})); // which vault would it be for?
+        e.reset(c->newEntry(id(3))); // gets the category that this vault has under that name
+        QCOMPARE(e->vaultName(), u"con"_s);
+        QCOMPARE(e->category(), c->categoriesOf(id(3)).at(0).toMap()[u"categoryId"_s].toString());
+        c->setCategory({});
+        c->setSearchText(u"zebra"_s);
+        QCOMPARE(c->entries()->rowCount(), 2);
+        c->setSearchText({});
+        e.reset(c->openEntry(inCon));
+        QVERIFY(e && e->vaultName() == u"con");
+        // Filling in works from every open vault, whichever is shown.
+        c->selectVault(id(0));
+        const auto found = c->loginsFor(u"https://zebra.example"_s);
+        QVERIFY(found && found->size() == 1);
+        QCOMPARE(c->loginValues(found->at(0).toMap()[u"entry"_s].toString())[u"password"_s].toString(), u"from con"_s);
+        QCOMPARE(c->searchLogins(u"zebra"_s).size(), 2);
+
+        // The main vault's password opens them all, though theirs is another.
+        c->selectVault(u"all"_s);
+        idle(*c);
+        c->lock();
+        QCOMPARE(c->status(), VaultController::Locked);
+        QCOMPARE(c->name(), u"Home"_s);
+        QVERIFY(!is(0, u"open"_s) && !is(3, u"open"_s) && !c->openEntry(inCon));
+        QVERIFY(!e->save());
+        c->clearError();
+        e.reset();
+        c.reset();
+        c = make();
+        c->unlock(otherPassword);
+        idle(*c);
+        QCOMPARE(c->status(), VaultController::Locked);
         c->unlock(password);
         QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
-        QCOMPARE(c->entries()->rowCount(), 1);
+        idle(*c);
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(is(i, u"open"_s));
+        QVERIFY(c->allVaults()); // what was shown is remembered
+        QVERIFY(c->error().isEmpty());
+
+        // So does a fingerprint.
+        c->setSystemUnlockEnabled(true);
+        c->lock();
+        QVERIFY(c->systemUnlockReady());
+        c->unlockWithSystem();
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        idle(*c);
+        QVERIFY(is(1, u"open"_s) && is(2, u"open"_s) && is(3, u"open"_s));
+        c->setSystemUnlockEnabled(false);
+
+        // Another main vault: it can open the others now, and the old one can't.
+        c->setMainVault(id(1));
+        idle(*c);
+        QVERIFY(is(1, u"main"_s) && !is(0, u"main"_s));
+        c->lock();
+        QCOMPARE(c->name(), u"Home"_s);
+        QVERIFY(is(1, u"current"_s));
+        QSignalSpy needsPassword(c.get(), &VaultController::vaultLocked);
+        c->selectVault(id(0)); // while locked, one can be unlocked on its own
+        QVERIFY(is(0, u"current"_s));
+        QVERIFY(needsPassword.isEmpty());
+        c->setSystemUnlockEnabled(true);
+        QVERIFY(!c->systemUnlockReady()); // a fingerprint never opens a different vault
+        c->setSystemUnlockEnabled(false);
+        c->unlock(password);
+        QTRY_COMPARE_WITH_TIMEOUT(c->status(), VaultController::Unlocked, 20000);
+        idle(*c);
+        QVERIFY(is(0, u"open"_s) && !is(1, u"open"_s) && !is(2, u"open"_s));
+        c->selectVault(id(1));
+        QCOMPARE(needsPassword.size(), 1);
+        QVERIFY(is(0, u"current"_s)); // nothing changes until it is unlocked
+        c->unlockVault(id(1), u"wrong password!"_s);
+        idle(*c);
+        QVERIFY(!c->error().isEmpty() && !is(1, u"open"_s));
+        c->unlockVault(id(1), otherPassword);
+        QTRY_VERIFY_WITH_TIMEOUT(is(1, u"open"_s), 20000);
+        idle(*c);
+        QVERIFY(is(2, u"open"_s) && is(3, u"open"_s)); // it was the main vault, so the rest came with it
+        QVERIFY(c->error().isEmpty());
+
+        // At most ten.
+        while (c->vaults().size() < VaultController::maxVaults) {
+            c->addAnother();
+            c->createVault(u"More"_s, otherPassword);
+            QTRY_VERIFY_WITH_TIMEOUT(!c->isAdding(), 20000);
+            c->closeRecoveryKey();
+        }
+        QVERIFY(!c->canAddVault());
+        c->addAnother();
+        QVERIFY(!c->isAdding() && c->error().contains(u"10"));
+        c->clearError();
+        c->setMainVault(id(0));
+        c->selectVault(id(0));
+        for (const auto& ref : {inHome})
+            c->trashEntry(ref);
+        c->emptyTrash();
+        c->removeCategory(c->categories().at(0).toMap()[u"categoryId"_s].toString());
         idle(*c);
     }
 
@@ -1305,9 +1421,29 @@ private Q_SLOTS:
                 QMetaObject::invokeMethod(categories, "choose", Q_ARG(QVariant, work));
                 QCOMPARE(c->category(), work);
                 shoot(w, u"category"_s);
+                const auto* box = w->findChild<QObject*>(u"vaultBox"_s);
+                QVERIFY(box);
+                const auto boxShows = [&](const QString& name) { return box->property("displayText").toString() == name; };
+                QTRY_VERIFY(!c->allVaults() && boxShows(u"Home"_s));
+                QTRY_COMPARE(w->findChild<QObject*>(u"category"_s)->property("displayText").toString(), u"Work"_s);
                 QMetaObject::invokeMethod(categories, "toggle", Q_ARG(QVariant, work));
                 QCOMPARE(categories->property("rows").toList().size(), 2);
                 QMetaObject::invokeMethod(categories, "choose", Q_ARG(QVariant, QString()));
+                // All vaults at once.
+                idle(*c);
+                c->selectVault(u"all"_s);
+                std::unique_ptr<EntryEditor> e(c->newEntry(c->vaults().at(1).toMap()[u"vaultId"_s].toString()));
+                QVERIFY(e);
+                e->setTitle(u"Mail server"_s);
+                e->setUsernames({u"root"_s});
+                QVERIFY(e->save());
+                QMetaObject::invokeMethod(w->findChild<QQuickItem*>(u"entryList"_s), "openRow", Q_ARG(QVariant, c->entries()->rowCount() - 1));
+                shoot(w, u"all-vaults"_s);
+                QTRY_VERIFY(boxShows(u"All vaults"_s));
+                QMetaObject::invokeMethod(w, "chooseVault", Q_ARG(QVariant, c->vaults().at(0).toMap()[u"vaultId"_s]));
+                QVERIFY(!c->allVaults());
+                QVERIFY(c->saveCategory({}, u"Later"_s, {})); // changes the lists
+                QTRY_VERIFY(boxShows(u"Home"_s));
             }
             QVERIFY(QMetaObject::invokeMethod(w, "showVaults"));
             shoot(w, u"vaults"_s);

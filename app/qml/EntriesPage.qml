@@ -22,27 +22,34 @@ Kirigami.ScrollablePage {
         });
     }
 
-    function add(templateId) {
+    function add(templateId, vaultId) {
         list.currentIndex = -1;
-        open(templateId === "" ? Vault.newEntry() : Vault.newFromTemplate(templateId));
+        open(templateId === "" ? Vault.newEntry(vaultId ?? "") : Vault.newFromTemplate(templateId));
     }
     Shortcut { sequences: [StandardKey.New]; onActivated: page.add("") }
     Component {
         id: addFrom
         Kirigami.Action {
             property string templateId: ""
-            onTriggered: page.add(templateId)
+            property string vaultId: ""
+            onTriggered: page.add(templateId, vaultId)
         }
     }
     function fillAddMenu() {
         const old = Array.from(addAction.children);
-        addAction.children = Vault.templates.length === 0 ? []
-            : [addFrom.createObject(page, { text: qsTr("Login"), "icon.name": "password-generate" })].concat(Vault.templates.map(
-                t => addFrom.createObject(page, { text: t.title, templateId: t.entryId, "icon.name": "document-new-from-template" })));
+        const made = [];
+        const make = (text, icon, properties) => made.push(addFrom.createObject(page, Object.assign({ text: text, "icon.name": icon }, properties)));
+        if (Vault.allVaults) // a new item has to go into one of them
+            Vault.vaults.filter(v => v.open).forEach(v => make(qsTr("Login in %1").arg(v.name), "password-generate", { vaultId: v.vaultId }));
+        else if (Vault.templates.length > 0)
+            make(qsTr("Login"), "password-generate", {});
+        Vault.templates.forEach(t => make(Vault.allVaults ? qsTr("%1 in %2").arg(t.title).arg(t.vaultName) : t.title,
+                                          "document-new-from-template", { templateId: t.entryId }));
+        addAction.children = made;
         old.forEach(a => a.destroy());
     }
     Component.onCompleted: fillAddMenu()
-    Connections { target: Vault; function onTemplatesChanged() { page.fillAddMenu(); } }
+    Connections { target: Vault; function onTemplatesChanged() { page.fillAddMenu(); } function onVaultsChanged() { page.fillAddMenu(); } }
 
     actions: [
         Kirigami.Action {
@@ -92,6 +99,7 @@ Kirigami.ScrollablePage {
         Kirigami.Action {
             icon.name: "document-import"
             text: qsTr("Import from Enpass…")
+            visible: !Vault.allVaults // it is about one vault
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: page.show("ImportPage.qml")
         },
@@ -113,12 +121,14 @@ Kirigami.ScrollablePage {
         Kirigami.Action {
             icon.name: "password-copy"
             text: qsTr("Change master password…")
+            visible: !Vault.allVaults // it is about one vault
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: passwordDialog.open()
         },
         Kirigami.Action {
             icon.name: "documentinfo"
             text: qsTr("Show secret key…")
+            visible: !Vault.allVaults // it is about one vault
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: keyDialog.open()
         }
@@ -167,20 +177,32 @@ Kirigami.ScrollablePage {
         }
     }
 
-    header: Controls.Control { // not a ToolBar, which Android's style paints in a strong colour
-        padding: Kirigami.Units.smallSpacing
-        Kirigami.Theme.inherit: false
-        Kirigami.Theme.colorSet: Kirigami.Theme.Header
-        background: Rectangle {
-            color: Kirigami.Theme.backgroundColor
-            Kirigami.Separator { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } }
+    header: ColumnLayout {
+        spacing: 0
+        Controls.Control { // not a ToolBar, which Android's style paints in a strong colour
+            Layout.fillWidth: true
+            padding: Kirigami.Units.smallSpacing
+            Kirigami.Theme.inherit: false
+            Kirigami.Theme.colorSet: Kirigami.Theme.Header
+            background: Rectangle {
+                color: Kirigami.Theme.backgroundColor
+                Kirigami.Separator { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } }
+            }
+            contentItem: Kirigami.SearchField {
+                id: search
+                text: Vault.searchText
+                autoAccept: false
+                onTextChanged: Vault.searchText = text
+                Component.onCompleted: if (!Kirigami.Settings.isMobile) forceActiveFocus() // it would open the keyboard
+            }
         }
-        contentItem: Kirigami.SearchField {
-            id: search
-            text: Vault.searchText
-            autoAccept: false
-            onTextChanged: Vault.searchText = text
-            Component.onCompleted: if (!Kirigami.Settings.isMobile) forceActiveFocus() // it would open the keyboard
+        Kirigami.InlineMessage { // or a search would quietly leave them out
+            readonly property var closed: Vault.vaults.filter(v => !v.open)
+            Layout.fillWidth: true
+            position: Kirigami.InlineMessage.Header
+            visible: Vault.allVaults && !Vault.syncing && closed.length > 0
+            text: qsTr("Still locked: %1").arg(closed.map(v => v.name).join(", "))
+            actions: Kirigami.Action { text: qsTr("Unlock…"); icon.name: "unlock"; onTriggered: Vault.selectVault(closed[0].vaultId) }
         }
     }
 
@@ -199,16 +221,29 @@ Kirigami.ScrollablePage {
             required property string title
             required property string username
             required property string url
+            required property string vaultName
             width: ListView.view.width
             highlighted: ListView.isCurrentItem
             onClicked: { list.currentIndex = index; page.open(Vault.openEntry(entryId)); }
             contentItem: ColumnLayout {
                 spacing: 0
-                Controls.Label {
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    color: item.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
-                    text: item.title !== "" ? item.title : qsTr("(no title)")
+                RowLayout {
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        color: item.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                        text: item.title !== "" ? item.title : qsTr("(no title)")
+                    }
+                    Controls.Label {
+                        objectName: "vaultLabel"
+                        visible: Vault.allVaults
+                        Layout.maximumWidth: item.width * 0.4
+                        elide: Text.ElideRight
+                        font: Kirigami.Theme.smallFont
+                        color: item.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                        opacity: 0.8
+                        text: item.vaultName
+                    }
                 }
                 Controls.Label {
                     Layout.fillWidth: true

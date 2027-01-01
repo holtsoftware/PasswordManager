@@ -34,18 +34,20 @@ final class Walkthrough: XCTestCase {
     // typeText() can't tell that one of Qt's fields has the focus, so this taps the keys on the screen.
     // If the simulator hides them because it has a "real" keyboard, it uses that one.
     var keysOnScreen: Bool { app.keyboards.keys["space"].isHittable || app.keyboards.keys["a"].isHittable }
+    // Decided once for each text: a hidden keyboard is still listed, and sometimes even counts as hittable.
+    var tapsKeys = false
     func type(_ text: String) {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 15), "There is no keyboard")
         let tip = keyboard.buttons["Continue"] // shown the first time a keyboard is used
         if tip.exists && tip.isHittable { tip.tap() }
         // The keys can't be tapped until the keyboard has finished sliding in.
-        let end = Date().addingTimeInterval(20)
+        let end = Date().addingTimeInterval(10)
         while !keysOnScreen && Date() < end { usleep(500_000) }
-        let onScreen = keysOnScreen
-        print("Keys on the screen: \(onScreen)")
+        tapsKeys = keysOnScreen
+        print("Keys on the screen: \(tapsKeys)")
         for c in text {
-            if onScreen {
+            if tapsKeys {
                 keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(c))).firstMatch.tap()
             } else {
                 app.typeKey(String(c), modifierFlags: [])
@@ -53,14 +55,15 @@ final class Walkthrough: XCTestCase {
         }
     }
     func pressReturn() {
-        if keysOnScreen {
+        if tapsKeys {
             let names = ["return", "done", "go", "next"]
             app.keyboards.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray)).firstMatch.tap()
         } else {
             app.typeKey(.return, modifierFlags: [])
         }
         sleep(1)
-        waitUntil("the keyboard is gone") { !keysOnScreen }
+        let end = Date().addingTimeInterval(tapsKeys ? 30 : 2)
+        while keysOnScreen && Date() < end { usleep(500_000) }
         sleep(1)
     }
     func showFace(matching: Bool) {

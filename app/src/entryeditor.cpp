@@ -7,7 +7,8 @@
 using namespace Qt::StringLiterals;
 using namespace pmx;
 
-EntryEditor::EntryEditor(VaultController* controller, pmx::Entry entry) : controller_(controller), entry_(std::move(entry)),
+EntryEditor::EntryEditor(VaultController* controller, const QString& vaultId, pmx::Entry entry)
+    : controller_(controller), vaultId_(vaultId), entry_(std::move(entry)),
       isTemplate_(toQString(pm_entry_type(entry_.get())) == u"template")
 {
     // An entry keeps its vault's files in use, and QML can take a while to delete this object.
@@ -28,7 +29,8 @@ void EntryEditor::touched()
     Q_EMIT changed();
 }
 
-QString EntryEditor::entryId() const { return toHex(pm_entry_id(entry_.get())); }
+QString EntryEditor::entryId() const { return toRef(vaultId_, pm_entry_id(entry_.get())); }
+QString EntryEditor::vaultName() const { return controller_->vaultName(vaultId_); }
 bool EntryEditor::isNew() const { return pm_entry_modified_ms(entry_.get()) == 0; }
 QString EntryEditor::title() const { return toQString(pm_entry_title(entry_.get())); }
 
@@ -200,7 +202,7 @@ bool EntryEditor::reload()
 {
     const pm_id id = pm_entry_id(entry_.get());
     pmx::Entry saved;
-    if (!check(pm_entry_load(controller_->vault(), &id, out(saved))))
+    if (!check(pm_entry_load(controller_->openVault(vaultId_), &id, out(saved))))
         return false;
     entry_ = std::move(saved);
     modified_ = false;

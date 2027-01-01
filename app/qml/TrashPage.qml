@@ -17,7 +17,7 @@ Kirigami.ScrollablePage {
     Kirigami.PromptDialog {
         id: emptyDialog
         title: qsTr("Empty the trash?")
-        subtitle: qsTr("The entries are erased on all your devices and can't be restored. Your cloud storage may keep old encrypted copies for a while.")
+        subtitle: (Vault.allVaults ? qsTr("This empties the trash of all open vaults.") + " " : "") + qsTr("The entries are erased on all your devices and can't be restored. Your cloud storage may keep old encrypted copies for a while.")
         standardButtons: Kirigami.Dialog.Yes | Kirigami.Dialog.Cancel
         onAccepted: Vault.emptyTrash()
     }
@@ -30,6 +30,7 @@ Kirigami.ScrollablePage {
             required property string entryId
             required property string title
             required property date modified
+            required property string vaultName
             width: ListView.view.width
             hoverEnabled: false
             down: false
@@ -40,7 +41,7 @@ Kirigami.ScrollablePage {
                     Controls.Label {
                         font: Kirigami.Theme.smallFont
                         opacity: 0.7
-                        text: qsTr("Deleted %1").arg(item.modified.toLocaleString(Qt.locale(), Locale.ShortFormat))
+                        text: (Vault.allVaults ? item.vaultName + " · " : "") + qsTr("Deleted %1").arg(item.modified.toLocaleString(Qt.locale(), Locale.ShortFormat))
                     }
                 }
                 Controls.Button {

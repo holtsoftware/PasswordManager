@@ -14,6 +14,8 @@ class EntryEditor : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("Use Vault.newEntry() or Vault.openEntry()")
     Q_PROPERTY(QString entryId READ entryId CONSTANT)
+    Q_PROPERTY(QString vaultId READ vaultId CONSTANT)
+    Q_PROPERTY(QString vaultName READ vaultName CONSTANT)
     Q_PROPERTY(bool isNew READ isNew NOTIFY changed)
     Q_PROPERTY(QString title READ title WRITE setTitle NOTIFY changed)
     Q_PROPERTY(QStringList usernames READ usernames WRITE setUsernames NOTIFY changed)
@@ -25,9 +27,11 @@ class EntryEditor : public QObject {
     Q_PROPERTY(QVariantList history READ history NOTIFY changed) // {index, modified, title}
     Q_PROPERTY(bool modified READ isModified NOTIFY modifiedChanged)
 public:
-    EntryEditor(VaultController* controller, pmx::Entry entry);
+    EntryEditor(VaultController* controller, const QString& vaultId, pmx::Entry entry);
 
     QString entryId() const;
+    QString vaultId() const { return vaultId_; }
+    QString vaultName() const;
     bool isNew() const;
     bool isModified() const { return modified_; }
     QString title() const;
@@ -71,6 +75,7 @@ private:
     void setList(pm_status (*set)(pm_entry*, const pm_str*, size_t), const QStringList& items);
 
     VaultController* controller_;
+    QString vaultId_;
     pmx::Entry entry_;
     bool modified_ = false;
     bool isTemplate_;

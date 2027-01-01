@@ -14,7 +14,7 @@ Kirigami.ApplicationWindow {
     pageStack.defaultColumnWidth: Kirigami.Units.gridUnit * 18
 
     readonly property string wanted: Vault.recoveryKey !== "" ? "RecoveryPage"
-        : Vault.status === Vault.Setup ? "SetupPage"
+        : Vault.status === Vault.Setup || Vault.adding ? "SetupPage"
         : Vault.status === Vault.Locked ? "UnlockPage" : "EntriesPage"
     property string shown
     onWantedChanged: showWanted()
@@ -73,6 +73,15 @@ Kirigami.ApplicationWindow {
     }
 
     function showVaults() { vaultsDialog.open(); }
+    // Changes what is shown, after asking about unsaved changes.
+    function chooseVault(id) {
+        leave(() => {
+            while (Vault.status === Vault.Unlocked && pageStack.depth > 1)
+                pageStack.pop();
+            Vault.selectVault(id);
+        });
+    }
+    VaultUnlockDialog { id: vaultUnlockDialog }
     Kirigami.Dialog {
         id: vaultsDialog
         objectName: "vaultsDialog"
@@ -82,19 +91,43 @@ Kirigami.ApplicationWindow {
         customFooterActions: Kirigami.Action {
             text: qsTr("Add a vault…")
             icon.name: "list-add"
+            enabled: Vault.canAddVault
             onTriggered: { vaultsDialog.close(); root.leave(() => Vault.addAnother()); }
         }
         ColumnLayout {
             spacing: 0
             Repeater {
                 model: Vault.vaults
-                Controls.ItemDelegate {
+                RowLayout {
+                    id: vaultRow
                     required property var modelData
-                    Layout.fillWidth: true
-                    icon.name: modelData.current ? "checkmark" : "folder-locked"
-                    text: modelData.name
-                    onClicked: { const id = modelData.vaultId; vaultsDialog.close(); root.leave(() => Vault.selectVault(id)); }
+                    Controls.ItemDelegate {
+                        Layout.fillWidth: true
+                        icon.name: vaultRow.modelData.current ? "checkmark" : vaultRow.modelData.open ? "folder" : "folder-locked"
+                        text: vaultRow.modelData.name
+                        onClicked: { const id = vaultRow.modelData.vaultId; vaultsDialog.close(); root.chooseVault(id); }
+                    }
+                    Controls.Label {
+                        visible: vaultRow.modelData.main
+                        Layout.rightMargin: Kirigami.Units.largeSpacing
+                        opacity: 0.7
+                        text: qsTr("Main vault")
+                    }
+                    Controls.Button {
+                        visible: !vaultRow.modelData.main && Vault.status === Vault.Unlocked
+                        enabled: vaultRow.modelData.open
+                        flat: true
+                        text: qsTr("Make main")
+                        onClicked: Vault.setMainVault(vaultRow.modelData.vaultId)
+                    }
                 }
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                wrapMode: Text.Wrap
+                font: Kirigami.Theme.smallFont
+                text: qsTr("Unlocking the main vault opens the others too, because it keeps their keys. Give it your strongest master password.")
             }
         }
     }
@@ -128,6 +161,15 @@ Kirigami.ApplicationWindow {
     Connections {
         target: Vault
         function onCopied() { root.showPassiveNotification(qsTr("Copied. It will be cleared in 30 seconds.")); }
+        function onVaultLocked(vaultId, name) {
+            vaultUnlockDialog.vaultId = vaultId;
+            vaultUnlockDialog.vaultName = name;
+            vaultUnlockDialog.open();
+        }
+        function onClosing() { // a page can be about something in a vault that was just closed
+            while (root.wanted === "EntriesPage" && pageStack.depth > 1)
+                pageStack.pop();
+        }
         function onPasswordChanged() { root.showPassiveNotification(qsTr("Master password changed.")); }
     }
 }

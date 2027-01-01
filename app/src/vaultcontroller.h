@@ -11,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QQmlEngine>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <optional>
@@ -25,8 +26,11 @@ class VaultController : public QObject {
     Q_PROPERTY(bool syncing READ isSyncing NOTIFY syncingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QStringList warnings READ warnings NOTIFY warningsChanged)
-    Q_PROPERTY(QString name READ name NOTIFY statusChanged)
-    Q_PROPERTY(QVariantList vaults READ vaults NOTIFY vaultsChanged) // {vaultId, name, current}, all on this device
+    Q_PROPERTY(QString name READ name NOTIFY vaultsChanged) // of what is shown, or of the vault to unlock
+    Q_PROPERTY(QVariantList vaults READ vaults NOTIFY vaultsChanged) // {vaultId, name, current, main, open}, all on this device
+    Q_PROPERTY(bool allVaults READ allVaults NOTIFY vaultsChanged) // everything in all open vaults is shown
+    Q_PROPERTY(bool canAddVault READ canAddVault NOTIFY vaultsChanged)
+    Q_PROPERTY(bool adding READ isAdding NOTIFY statusChanged) // setting up another vault while unlocked
     Q_PROPERTY(QString vaultsFolder READ vaultsFolder CONSTANT)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged) // empty unless being shown
     Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
@@ -34,7 +38,7 @@ class VaultController : public QObject {
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
     Q_PROPERTY(QVariantMap categoryTotals READ categoryTotals NOTIFY categoriesChanged) // {all, none}
     Q_PROPERTY(QString category READ category WRITE setCategory NOTIFY categoryChanged) // shown now. Empty for all, or "none"
-    Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged) // {entryId, title}
+    Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged) // {entryId, title, vaultName}
     Q_PROPERTY(EntryModel* entries READ entries CONSTANT)
     Q_PROPERTY(EntryModel* trash READ trash CONSTANT)
     Q_PROPERTY(bool oneDriveSupported READ oneDriveSupported CONSTANT)
@@ -56,10 +60,14 @@ public:
 
     Status status() const { return status_; }
     bool isBusy() const { return busy_; }
-    bool isSyncing() const { return syncing_; }
+    bool isSyncing() const { return syncing_ || opening_; }
     QString error() const { return error_; }
     QStringList warnings() const { return warnings_; }
-    QString name() const { return name_; }
+    QString name() const;
+    bool allVaults() const { return status_ == Unlocked && all_; }
+    bool canAddVault() const { return known().size() < maxVaults; }
+    bool isAdding() const { return adding_; }
+    static constexpr int maxVaults = 10;
     QString recoveryKey() const { return recoveryKey_; }
     QString searchText() const { return searchText_; }
     void setSearchText(const QString& text);
@@ -85,8 +93,12 @@ public:
     QVariantList vaults() const;
     // Vaults in that folder that aren't set up on this device yet: {name, folder}
     Q_INVOKABLE QVariantList foundVaults() const;
-    // One vault is open at a time. Both of these lock the current one.
+    // The main vault has the keys of the others, so unlocking it opens them all. While locked, selecting another
+    // vault is for unlocking only that one. While unlocked, it changes what is shown, or emits vaultLocked().
+    // "all" shows everything.
     Q_INVOKABLE void selectVault(const QString& vaultId);
+    Q_INVOKABLE void unlockVault(const QString& vaultId, const QString& password); // one the main vault can't open yet
+    Q_INVOKABLE void setMainVault(const QString& vaultId); // it has to be open
     Q_INVOKABLE void addAnother(); // shows the setup page
     Q_INVOKABLE void cancelAdding();
 
@@ -110,7 +122,8 @@ public:
     Q_INVOKABLE bool deleteImportFile();
     Q_INVOKABLE bool saveCategory(const QString& id, const QString& name, const QString& parent); // an empty id for a new one
     Q_INVOKABLE void removeCategory(const QString& id); // what is in it moves up
-    Q_INVOKABLE EntryEditor* newEntry(); // in the category that is shown
+    Q_INVOKABLE QVariantList categoriesOf(const QString& vaultId) const; // the same as `categories`, for one vault
+    Q_INVOKABLE EntryEditor* newEntry(const QString& vaultId = {}); // in the category that is shown
     Q_INVOKABLE EntryEditor* newFromTemplate(const QString& id);
     Q_INVOKABLE EntryEditor* newTemplate();
     Q_INVOKABLE EntryEditor* templateFrom(EntryEditor* entry); // without its values
@@ -127,7 +140,7 @@ public:
     Q_INVOKABLE void copySecret(const QString& text);
     Q_INVOKABLE void clearError();
 
-    // For filling in logins. {entry, title, username} for each that belongs to this website.
+    // For filling in logins, from all open vaults. {entry, title, username} for each that belongs to this website.
     std::optional<QVariantList> loginsFor(const QString& origin) const;
     // The same for a search by the user, who decides if they fit.
     QVariantList searchLogins(const QString& text) const;
@@ -136,7 +149,14 @@ public:
 
     void entriesChanged(); // after a local edit: refreshes the lists and syncs soon
     void reportError(pm_status status);
-    pm_vault* vault() const { return vault_.get(); }
+    struct OpenVault {
+        QString id, name;
+        pm_vault* vault;
+    };
+    QList<OpenVault> openVaults() const;
+    pm_vault* openVault(const QString& vaultId) const; // null if it isn't open
+    OpenVault shownVault() const; // for what needs one vault. With all of them shown, the one shown before
+    QString vaultName(const QString& vaultId) const;
     // Check that it's really the user. `done` isn't called if `context` is gone by then.
     void verifyPassword(const QString& password, QObject* context, std::function<void(bool)> done);
     void verifyWithSystem(QObject* context, std::function<void(bool)> done);
@@ -156,6 +176,7 @@ Q_SIGNALS:
     void systemUnlockChanged();
     void aboutToLock(); // the last chance to save
     void closing(); // another vault will be opened
+    void vaultLocked(const QString& vaultId, const QString& name); // it needs its own password
     void oneDriveChanged();
     void copied();
     void recoverySheetPrinted();
@@ -176,14 +197,32 @@ private:
         QString name, folder, data; // data: the name of its local copy's folder, which also identifies it
     };
     static QList<Known> known();
-    void saveKnown(const QList<Known>& list, const QString& current);
+    void saveKnown(const QList<Known>& list);
+    QString mainVault() const;
     bool closeVault();
     void setError(const QString& text);
     void setStatus(Status status);
     void setBusy(bool busy);
-    bool usesOneDrive() const { return folder_ == QLatin1String("onedrive:"); }
+    bool usesOneDrive() const; // any open vault
+    // Vaults stay loaded once they were used, because a vault can only be loaded once at a time.
+    std::shared_ptr<pm_vault> load(const Known& vault, pm_status& status);
+    void openOthers();
+    void show(const QString& vaultId);
+    void nameChanged(const QString& vaultId);
+    struct Tree {
+        QVariantList rows;
+        QVariantMap totals;
+        QHash<QString, QString> keys; // of each category, by its reference. With several vaults, same names share one
+    };
+    Tree buildTree(const QList<OpenVault>& vaults) const;
+    QList<OpenVault> shownVaults() const;
+    QHash<QString, std::shared_ptr<pm_vault>> loaded_;
+    QSet<QString> open_;
+    QString shown_; // the vault, also if all are shown
+    bool all_ = false, adding_ = false, opening_ = false, openAgain_ = false, chosen_ = false;
+    QHash<QString, QString> categoryKeys_;
     std::function<pm_status(pm_storage**)> storageFor(const QString& folder) const;
-    void openLocalVault();
+    void openLocalVault(const QString& vaultId = {}); // the main vault, unless told otherwise
     void setUp(const QString& folder, const QString& name, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew);
     void unlocked();
     void refresh();
@@ -197,7 +236,7 @@ private:
     bool usesSealedKey() const { return systemUnlockEnabled() && auth_->canSign(); }
     void loadSealedKey();
     void loadCategories();
-    EntryEditor* makeEditor(pm_status status, pmx::Entry entry);
+    EntryEditor* makeEditor(pm_status status, const QString& vaultId, pmx::Entry entry);
     QVariantList categories_, templates_;
     QVariantMap categoryTotals_;
     QString category_;
@@ -215,13 +254,13 @@ private:
     std::unique_ptr<SystemAuth> auth_;
     std::shared_ptr<OneDrive> oneDrive_;
     bool oneDriveReady_ = false;
-    std::shared_ptr<pm_vault> vault_;
+    std::shared_ptr<pm_vault> vault_; // the one that is unlocked with a password or fingerprint, usually the main vault
     Clipboard clipboard_;
     EntryModel entries_, trash_;
     QTimer syncSoon_, syncRegularly_, idle_;
     Status status_ = Setup;
     bool busy_ = false, syncing_ = false, syncAgain_ = false, lockWhenDone_ = false;
-    QString error_, name_, recoveryKey_, searchText_, folder_, data_;
+    QString error_, name_, recoveryKey_, searchText_, data_;
     QStringList warnings_;
     std::shared_ptr<pm_import> import_;
     QString importFile_;

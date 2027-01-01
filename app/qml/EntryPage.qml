@@ -7,6 +7,7 @@ import io.github.holtsoftware.passwordmanager
 Kirigami.ScrollablePage {
     id: page
     required property EntryEditor editor
+    readonly property var categories: (Vault.categories, Vault.categoriesOf(editor.vaultId)) // again when any of them change
     objectName: "entryPage"
     // Entries open read-only, so that nothing is changed by accident.
     property bool editing: false
@@ -275,6 +276,7 @@ Kirigami.ScrollablePage {
         id: row
         required property string value
         property bool website: false
+        property bool copyable: true
         visible: !page.editing && value !== ""
         Layout.fillWidth: true
         ValueLabel {
@@ -290,6 +292,7 @@ Kirigami.ScrollablePage {
             onClicked: page.openWebsite(row.value)
         }
         Controls.ToolButton {
+            visible: row.copyable
             icon.name: "edit-copy"
             display: Controls.AbstractButton.IconOnly
             objectName: "copyValue"
@@ -307,7 +310,13 @@ Kirigami.ScrollablePage {
         }
         ReadOnlyRow {
             Kirigami.FormData.label: qsTr("Category:")
-            value: Vault.categories.find(c => c.categoryId === page.editor.category)?.path ?? ""
+            value: page.categories.find(c => c.categoryId === page.editor.category)?.path ?? ""
+        }
+        ReadOnlyRow {
+            visible: Vault.allVaults && !page.editing
+            copyable: false
+            Kirigami.FormData.label: qsTr("Vault:")
+            value: page.editor.vaultName
         }
         // Each username and website has its own row, so that each can be copied.
         Repeater {
@@ -344,7 +353,8 @@ Kirigami.ScrollablePage {
         }
         CategoryBox {
             objectName: "category"
-            visible: page.editing && Vault.categories.length > 0
+            vaultId: page.editor.vaultId
+            visible: page.editing && page.categories.length > 0
             Kirigami.FormData.label: qsTr("Category:")
             Layout.fillWidth: true
             categoryId: page.editor.category

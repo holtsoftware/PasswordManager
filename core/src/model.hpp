@@ -54,7 +54,9 @@ struct Info {
 // Categories and templates are entries too, so that they sync and merge like the rest. A category's name is
 // its title, and its `category` is the one it is inside of. A template's `category` is for what is made from it.
 inline constexpr std::string_view category_type = "category", template_type = "template";
-inline bool is_item(const Info& i) { return i.type != category_type && i.type != template_type; }
+// The key of another vault, which this one opens. The entry has that vault's ID, so there is only ever one for it.
+inline constexpr std::string_view vault_key_type = "vault_key";
+inline bool is_item(const Info& i) { return i.type != category_type && i.type != template_type && i.type != vault_key_type; }
 
 struct Entry {
     Info info;

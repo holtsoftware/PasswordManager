@@ -14,6 +14,7 @@ Kirigami.ScrollablePage {
     actions: Kirigami.Action {
         icon.name: "list-add"
         text: qsTr("New template")
+        enabled: !Vault.allVaults // which vault would it be for?
         onTriggered: page.open(Vault.newTemplate())
     }
     ListView {
@@ -23,7 +24,7 @@ Kirigami.ScrollablePage {
             required property var modelData
             width: ListView.view.width
             icon.name: "document-new-from-template"
-            text: modelData.title !== "" ? modelData.title : qsTr("(no name)")
+            text: (modelData.title !== "" ? modelData.title : qsTr("(no name)")) + (Vault.allVaults ? " – " + modelData.vaultName : "")
             onClicked: page.open(Vault.openEntry(modelData.entryId))
         }
         Kirigami.PlaceholderMessage {

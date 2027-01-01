@@ -80,4 +80,12 @@ inline pm_id fromHex(const QString& hex)
     return id;
 }
 
+// An entry, together with the vault it is in: "<vault>/<entry>".
+inline QString toRef(const QString& vaultId, const pm_id& id) { return vaultId + u'/' + toHex(id); }
+struct Ref {
+    QString vaultId;
+    pm_id id;
+};
+inline Ref fromRef(const QString& ref) { return {ref.section(u'/', 0, 0), fromHex(ref.section(u'/', 1))}; }
+
 }

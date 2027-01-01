@@ -616,6 +616,8 @@ void Vault::save(const Id& id, Entry edited)
     if (index_.contains(id)) {
         previous = load_locked(id);
         previous_time = previous->info.version.modified;
+        if (previous->info.version.state == State::Erased) // has nothing to keep
+            previous.reset();
     }
     edited.info.version = {next_time(previous_time), device_id_, State::Active};
     if (previous)
@@ -651,6 +653,16 @@ void Vault::erase(const Id& id)
     marker.info.version = index_.at(id).info.version;
     marker.info.version.state = State::Erased;
     store(id, marker);
+}
+
+void Vault::remove(const Id& id)
+{
+    const std::lock_guard guard(mutex_);
+    require_unlocked();
+    if (!index_.contains(id) || index_.at(id).info.version.state == State::Erased)
+        throw Error(PM_ERR_NOT_FOUND);
+    erase(id);
+    save_index();
 }
 
 void Vault::empty_trash()

@@ -22,7 +22,7 @@ struct pm_storage { std::shared_ptr<Storage> impl; };
 struct pm_vault { std::shared_ptr<Vault> impl; };
 struct pm_changes { SyncResult result; };
 struct pm_list {
-    struct Item { Id id; Info info; };
+    struct Item { Id id; Info info; int score = 0; };
     std::vector<Item> items;
 };
 struct pm_sink {
@@ -468,6 +468,51 @@ pm_status pm_vault_unlock_with_key(pm_vault* v, const pm_secret* key)
 {
     return guard([&] { need_all(v, key); v->impl->unlock_with_key(key->data); });
 }
+pm_status pm_vault_link(pm_vault* main, pm_vault* other)
+{
+    return guard([&] {
+        need_all(main, other);
+        const Id id = other->impl->id();
+        need(id != main->impl->id());
+        const SecureBuffer key = other->impl->export_key();
+        const std::string name = other->impl->name();
+        const auto all = main->impl->infos();
+        if (all.contains(id)) {
+            const Entry saved = main->impl->load(id);
+            const auto fields = decode_fields(main->impl->open_fields(id, saved));
+            if (active(saved.info) && saved.info.title == name && fields.size() == 1 && std::ranges::equal(fields[0].value, key.span()))
+                return;
+            main->impl->remove(id); // old keys aren't kept in the history
+        }
+        Entry e;
+        e.info.type = vault_key_type;
+        e.info.title = name;
+        Field f;
+        f.id = random_id();
+        f.kind = vault_key_type;
+        f.value.assign(key.span().begin(), key.span().end());
+        main->impl->set_fields(id, e, {f});
+        main->impl->save(id, std::move(e));
+    });
+}
+pm_status pm_vault_unlock_linked(pm_vault* main, pm_vault* other)
+{
+    return guard([&] {
+        need_all(main, other);
+        const Id id = other->impl->id();
+        const Entry saved = main->impl->load(id);
+        const auto fields = decode_fields(main->impl->open_fields(id, saved));
+        if (!active(saved.info) || saved.info.type != vault_key_type || fields.size() != 1)
+            throw Error(PM_ERR_NOT_FOUND);
+        SecureBuffer key(fields[0].value.size());
+        std::ranges::copy(fields[0].value, key.data());
+        other->impl->unlock_with_key(key);
+    });
+}
+pm_status pm_vault_unlink(pm_vault* main, const pm_id* other)
+{
+    return guard([&] { need_all(main, other); main->impl->remove(to_id(*other)); });
+}
 pm_status pm_secret_key_format(const pm_secret* key, pm_secret** out)
 {
     return guard([&] { need_all(key, out); *out = new pm_secret{format_secret_key(key->data)}; });
@@ -535,8 +580,10 @@ pm_status pm_vault_search(pm_vault* v, pm_str query, size_t max, pm_list** out)
                     scored.emplace_back(s, std::move(i));
             std::ranges::stable_sort(scored, std::greater{}, &std::pair<int, pm_list::Item>::first);
             list->items.clear();
-            for (auto& s : scored)
+            for (auto& s : scored) {
+                s.second.score = s.first;
                 list->items.push_back(std::move(s.second));
+            }
         }
         if (max > 0 && list->items.size() > max)
             list->items.erase(list->items.begin() + static_cast<std::ptrdiff_t>(max), list->items.end());
@@ -598,8 +645,8 @@ pm_status pm_list_get(const pm_list* l, size_t i, pm_summary* out)
     return guard([&] {
         need_all(l, out);
         need(i < l->items.size());
-        const auto& [id, info] = l->items[i];
-        *out = {from_id(id), str(info.type), str(info.title), at(info.usernames, 0), at(info.urls, 0), from_id(info.category), info.version.modified};
+        const auto& [id, info, score] = l->items[i];
+        *out = {from_id(id), str(info.type), str(info.title), at(info.usernames, 0), at(info.urls, 0), from_id(info.category), info.version.modified, score};
     });
 }
 void pm_list_free(pm_list* l) { delete l; }

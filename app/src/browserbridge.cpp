@@ -79,12 +79,12 @@ struct Request {
     }
 };
 
-QVariantList toEntries(const pm_list* list)
+QVariantList toEntries(const QString& vaultId, const pm_list* list)
 {
     QVariantList out;
     pm_summary s;
     for (size_t i = 0; pm_list_get(list, i, &s) == PM_OK; ++i)
-        out << QVariantMap{{u"entry"_s, toHex(s.id)}, {u"title"_s, toQString(s.title)}, {u"username"_s, toQString(s.username)}};
+        out << QVariantMap{{u"entry"_s, toRef(vaultId, s.id)}, {u"title"_s, toQString(s.title)}, {u"username"_s, toQString(s.username)}};
     return out;
 }
 
@@ -183,7 +183,6 @@ void BrowserBridge::handle(QLocalSocket* socket, const QJsonObject& m)
     if (!allowed_.contains(socket))
         return ask(socket, m, {{u"kind"_s, u"connect"_s}});
 
-    pm_vault* vault = vault_->vault();
     if (action == u"logins" || action == u"fill") {
         const auto entries = vault_->loginsFor(m[u"origin"_s].toString());
         if (!entries)
@@ -213,22 +212,24 @@ void BrowserBridge::handle(QLocalSocket* socket, const QJsonObject& m)
         return fail(socket, m, u"fallback"_s);
     if (creating && !m[u"algorithms"_s].toArray().contains(-7) && !m[u"algorithms"_s].toArray().isEmpty())
         return fail(socket, m, u"fallback"_s);
-    List list;
-    if (pm_passkey_find(vault, &request.r, out(list)) != PM_OK)
-        return fail(socket, m, u"fallback"_s);
     QVariantList entries;
-    if (creating) {
+    for (const auto& v : vault_->openVaults()) {
+        List list;
+        if (pm_passkey_find(v.vault, &request.r, out(list)) != PM_OK)
+            return fail(socket, m, u"fallback"_s);
+        if (!creating) {
+            entries += toEntries(v.id, list.get());
+            continue;
+        }
         // For creating, the listed credentials are ones that must not exist yet.
         if (request.r.credential_id_count > 0 && pm_list_count(list.get()) > 0)
             return fail(socket, m, u"exists"_s);
         List matching;
-        pm_vault_find_for_url(vault, request.origin, out(matching));
-        entries = toEntries(matching.get());
-    } else {
-        entries = toEntries(list.get());
-        if (entries.isEmpty())
-            return fail(socket, m, u"fallback"_s);
+        pm_vault_find_for_url(v.vault, request.origin, out(matching));
+        entries += toEntries(v.id, matching.get());
     }
+    if (!creating && entries.isEmpty())
+        return fail(socket, m, u"fallback"_s);
     const QString wish = m[u"userVerification"_s].toString();
     const QString verify = wish == u"discouraged" ? QString()
         : vault_->systemUnlockEnabled() ? u"system"_s
@@ -298,11 +299,12 @@ void BrowserBridge::answerPasskey(QLocalSocket* socket, const QJsonObject& m, co
 {
     const bool creating = m[u"action"_s].toString() == u"passkeyCreate";
     const Request request(m, verified);
-    const pm_id id = fromHex(entry);
+    const Ref ref = fromRef(entry);
+    pm_vault* vault = entry.isEmpty() ? vault_->shownVault().vault : vault_->openVault(ref.vaultId);
     std::unique_ptr<pm_passkey_answer, Deleter<pm_passkey_answer_free>> answer;
     const pm_status status = creating
-        ? pm_passkey_create(vault_->vault(), &request.r, entry.isEmpty() ? nullptr : &id, out(answer))
-        : pm_passkey_get(vault_->vault(), &request.r, &id, out(answer));
+        ? pm_passkey_create(vault, &request.r, entry.isEmpty() ? nullptr : &ref.id, out(answer))
+        : pm_passkey_get(vault, &request.r, &ref.id, out(answer));
     if (status != PM_OK) {
         vault_->reportError(status);
         return fail(socket, m, u"denied"_s);

@@ -6,24 +6,35 @@
 #include <functional>
 #include <vector>
 
-// The entries of a list or search. Never has any secrets.
+// The entries of a list or search, from one or more vaults. Never has any secrets.
 class EntryModel : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Use Vault.entries or Vault.trash")
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 public:
-    enum Role { IdRole = Qt::UserRole + 1, TitleRole, UsernameRole, UrlRole, ModifiedRole };
+    enum Role { IdRole = Qt::UserRole + 1, TitleRole, UsernameRole, UrlRole, ModifiedRole, VaultRole };
+    struct Source {
+        QString vaultId, vaultName;
+        pmx::List list;
+    };
+    enum Order { ByTitle, ByScore, Newest };
     using QAbstractListModel::QAbstractListModel;
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    void setList(pmx::List list, const std::function<bool(const pm_summary&)>& keep = {}); // all, without `keep`
+    // Merges the lists, each of which is in that order already. Leaves out what `keep` doesn't want.
+    void setLists(std::vector<Source> sources, Order order, const std::function<bool(const Source&, const pm_summary&)>& keep = {});
+    void clear() { setLists({}, ByTitle); }
 
 Q_SIGNALS:
     void countChanged();
 
 private:
-    pmx::List list_;
-    std::vector<size_t> rows_; // where each row is in the list
+    struct Row {
+        size_t source;
+        pm_summary summary; // its text belongs to the list
+    };
+    std::vector<Source> sources_;
+    std::vector<Row> rows_;
 };

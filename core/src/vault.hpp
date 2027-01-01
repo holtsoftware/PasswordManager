@@ -64,6 +64,7 @@ public:
     void trash(const Id& id);
     void restore(const Id& id);
     void empty_trash();
+    void remove(const Id& id); // erases it with its history, without the trash
 
     SecretBytes open_fields(const Id& id, const Entry& entry) const;
     void set_fields(const Id& id, Entry& entry, const std::vector<Field>& fields) const;

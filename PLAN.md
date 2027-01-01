@@ -175,7 +175,13 @@ history   older versions of the entry                          layer 2, AES-256-
   Linux, `~/.local/share/holtsoftware/passwordmanager/Vaults/`). Creating a vault never asks for a folder.
   - The folder is named after the vault, so the vault's name is readable there. Its contents aren't.
   - An existing vault can still be used from another folder, such as one that Nextcloud syncs.
-  - The app can have several vaults, with one open at a time.
+  - The app can have up to 10 vaults. They can be shown one at a time or all together.
+  - One is the main vault. It keeps the vault keys of the others, so unlocking it opens them all. It stores
+    keys and not passwords, so changing another vault's password doesn't affect it.
+  - This means whoever can open the main vault can open the others, so it needs the strongest password.
+  - The others still have their own password and secret key, for other devices and if the main vault is lost.
+  - With all vaults shown, categories with the same name in the same place are shown as one.
+  - Filling in logins and passkeys uses every open vault.
 - Entry and device IDs are random, so file names reveal nothing about their contents.
 - Storage can still see roughly how many entries there are and when each one changes. Pad entries to
   fixed size steps, so file sizes reveal less.

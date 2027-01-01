@@ -30,7 +30,8 @@ qt_add_qml_module(pmapp
         qml/SetupPage.qml
         qml/TemplatesPage.qml
         qml/TrashPage.qml
-        qml/UnlockPage.qml)
+        qml/UnlockPage.qml
+        qml/VaultUnlockDialog.qml)
 if(NOT ANDROID AND NOT IOS)
     target_sources(pmapp PRIVATE src/print_desktop.cpp)
     target_link_libraries(pmapp PUBLIC Qt6::Widgets PRIVATE Qt6::PrintSupport)

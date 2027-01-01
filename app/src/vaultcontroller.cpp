@@ -146,8 +146,8 @@ VaultController::VaultController(std::unique_ptr<SecretStore> store, std::unique
 
 VaultController::~VaultController()
 {
-    if (vault_)
-        pm_vault_cancel_sync(vault_.get());
+    for (const auto& vault : std::as_const(loaded_))
+        pm_vault_cancel_sync(vault.get());
 }
 
 bool VaultController::eventFilter(QObject* watched, QEvent* event)
@@ -188,6 +188,7 @@ void VaultController::setStatus(Status status)
 {
     status_ = status;
     Q_EMIT statusChanged();
+    Q_EMIT vaultsChanged(); // which are open, and the name
     Q_EMIT systemUnlockChanged();
 }
 
@@ -250,7 +251,7 @@ QList<VaultController::Known> VaultController::known()
     return list;
 }
 
-void VaultController::saveKnown(const QList<Known>& list, const QString& current)
+void VaultController::saveKnown(const QList<Known>& list)
 {
     QSettings s;
     s.beginWriteArray(u"vaults"_s, static_cast<int>(list.size()));
@@ -261,9 +262,55 @@ void VaultController::saveKnown(const QList<Known>& list, const QString& current
         s.setValue(u"data"_s, list[i].data);
     }
     s.endArray();
-    s.setValue(u"currentVault"_s, current);
     s.sync();
     Q_EMIT vaultsChanged();
+}
+
+// The first one, unless the user chose another.
+QString VaultController::mainVault() const
+{
+    const auto list = known();
+    const QString chosen = QSettings().value(u"mainVault"_s).toString();
+    if (std::ranges::find(list, chosen, &Known::data) != list.end())
+        return chosen;
+    return list.isEmpty() ? QString() : list.first().data;
+}
+
+QString VaultController::name() const
+{
+    return status_ != Unlocked ? name_ : all_ ? tr("All vaults") : vaultName(shown_);
+}
+
+QString VaultController::vaultName(const QString& id) const
+{
+    const auto list = known();
+    const auto it = std::ranges::find(list, id, &Known::data);
+    return it == list.end() ? QString() : it->name;
+}
+
+pm_vault* VaultController::openVault(const QString& id) const { return open_.contains(id) ? loaded_.value(id).get() : nullptr; }
+
+QList<VaultController::OpenVault> VaultController::openVaults() const
+{
+    QList<OpenVault> out;
+    const auto list = known();
+    for (const auto& k : list)
+        if (auto* vault = openVault(k.data))
+            out << OpenVault{k.data, k.name, vault};
+    return out;
+}
+
+VaultController::OpenVault VaultController::shownVault() const { return {shown_, vaultName(shown_), openVault(shown_)}; }
+
+QList<VaultController::OpenVault> VaultController::shownVaults() const
+{
+    return all_ ? openVaults() : QList<OpenVault>{shownVault()};
+}
+
+bool VaultController::usesOneDrive() const
+{
+    const auto list = known();
+    return std::ranges::any_of(list, [this](const Known& k) { return k.folder == u"onedrive:" && open_.contains(k.data); });
 }
 
 QVariantList VaultController::vaults() const
@@ -271,7 +318,8 @@ QVariantList VaultController::vaults() const
     QVariantList out;
     const auto list = known();
     for (const auto& k : list)
-        out << QVariantMap{{u"vaultId"_s, k.data}, {u"name"_s, k.name}, {u"current"_s, k.data == data_}};
+        out << QVariantMap{{u"vaultId"_s, k.data}, {u"name"_s, k.name}, {u"current"_s, k.data == (status_ == Unlocked ? shown_ : data_)},
+                           {u"main"_s, k.data == mainVault()}, {u"open"_s, open_.contains(k.data)}};
     return out;
 }
 
@@ -301,7 +349,6 @@ bool VaultController::closeVault()
     Q_EMIT warningsChanged();
     failures_ = 0;
     lastPassword_ = {};
-    folder_.clear();
     data_.clear();
     name_.clear();
     return true;
@@ -310,50 +357,227 @@ bool VaultController::closeVault()
 void VaultController::selectVault(const QString& id)
 {
     const auto list = known();
-    if ((id == data_ && status_ != Setup) || std::ranges::find(list, id, &Known::data) == list.end() || !closeVault())
+    const auto it = std::ranges::find(list, id, &Known::data);
+    if (status_ == Unlocked) {
+        if (id == u"all") {
+            all_ = true;
+            chosen_ = true;
+            QSettings().setValue(u"shownVault"_s, id);
+            setCategory({});
+            refresh();
+            Q_EMIT vaultsChanged();
+        } else if (open_.contains(id)) {
+            show(id);
+        } else if (it != list.end()) {
+            Q_EMIT vaultLocked(id, it->name);
+        }
         return;
-    QSettings().setValue(u"currentVault"_s, id);
-    openLocalVault();
+    }
+    if ((id == data_ && status_ != Setup) || it == list.end() || !closeVault())
+        return;
+    openLocalVault(id);
+}
+
+void VaultController::show(const QString& id)
+{
+    shown_ = id;
+    all_ = false;
+    chosen_ = true;
+    QSettings().setValue(u"shownVault"_s, id);
+    import_.reset();
+    setCategory({});
+    refresh();
     Q_EMIT vaultsChanged();
+}
+
+void VaultController::unlockVault(const QString& id, const QString& password)
+{
+    const auto list = known();
+    const auto it = std::ranges::find(list, id, &Known::data);
+    if (busy_ || status_ != Unlocked || it == list.end() || open_.contains(id))
+        return;
+    clearError();
+    pm_status status = PM_OK;
+    const auto vault = load(*it, status);
+    if (!vault)
+        return reportError(status);
+    setBusy(true);
+    auto pw = shared(secret(password));
+    store_->read(secretName(vault.get()), [=, this](const QByteArray& bytes, const QString& error) {
+        if (!error.isEmpty()) {
+            setBusy(false);
+            return setError(tr("The secret key couldn't be read from the system's wallet: %1").arg(error));
+        }
+        auto key = shared(secret(bytes));
+        run([=] { return pm_vault_unlock(vault.get(), pw.get(), key.get()); },
+            [=, this](pm_status status) {
+                setBusy(false);
+                if (status != PM_OK)
+                    return reportError(status);
+                open_.insert(id);
+                nameChanged(id);
+                show(id);
+                openOthers(); // also saves its key in the main vault
+                sync();
+            });
+    });
+}
+
+void VaultController::setMainVault(const QString& id)
+{
+    const QString before = mainVault();
+    if (busy_ || opening_ || status_ != Unlocked || !open_.contains(id) || id == before)
+        return;
+    QSettings().setValue(u"mainVault"_s, id);
+    if (auto* old = openVault(before)) // only one vault should be able to open the others
+        for (const OpenVault& v : openVaults()) {
+            pm_id other{};
+            pm_vault_get_id(v.vault, &other);
+            pm_vault_unlink(old, &other);
+        }
+    openOthers();
+    entriesChanged();
+    Q_EMIT vaultsChanged();
+}
+
+// Opens every vault that the main vault has a key for, and gives it the keys of those opened with a password.
+void VaultController::openOthers()
+{
+    const QString main = mainVault();
+    if (status_ != Unlocked || !open_.contains(main))
+        return;
+    if (opening_) {
+        openAgain_ = true;
+        return;
+    }
+    const auto mainVault = loaded_.value(main);
+    for (const OpenVault& v : openVaults())
+        if (v.id != main)
+            if (const pm_status s = pm_vault_link(mainVault.get(), v.vault); s != PM_OK)
+                reportError(s);
+    struct Other {
+        QString id;
+        std::shared_ptr<pm_vault> vault;
+        pm_status status = PM_OK;
+    };
+    QList<Other> others;
+    const auto list = known();
+    for (const Known& k : list) {
+        pm_status status = PM_OK;
+        if (!open_.contains(k.data))
+            if (const auto vault = load(k, status))
+                others << Other{k.data, vault};
+    }
+    if (others.isEmpty())
+        return;
+    opening_ = true;
+    Q_EMIT syncingChanged();
+    run(
+        [=]() mutable {
+            for (Other& o : others)
+                o.status = pm_vault_unlock_linked(mainVault.get(), o.vault.get());
+            return others;
+        },
+        [=, this](const QList<Other>& done) {
+            opening_ = false;
+            Q_EMIT syncingChanged();
+            const bool again = std::exchange(openAgain_, false), current = status_ == Unlocked && open_.contains(main);
+            for (const Other& o : done) {
+                if (o.status != PM_OK || open_.contains(o.id))
+                    continue;
+                if (current) {
+                    open_.insert(o.id);
+                    nameChanged(o.id);
+                } else if (o.id != data_ || !busy_) { // locked in the meantime. If it's being unlocked itself, that decides
+                    pm_vault_lock(o.vault.get());
+                }
+            }
+            if (again)
+                openOthers();
+            if (!current)
+                return;
+            const QString before = QSettings().value(u"shownVault"_s).toString();
+            if (!chosen_ && before == u"all")
+                all_ = open_.size() > 1;
+            else if (!chosen_ && open_.contains(before))
+                shown_ = before;
+            refresh();
+            Q_EMIT vaultsChanged();
+            sync();
+        });
+}
+
+// It may have been renamed on another device.
+void VaultController::nameChanged(const QString& id)
+{
+    Secret name;
+    pm_vault_get_name(loaded_.value(id).get(), out(name));
+    auto list = known();
+    if (const auto it = std::ranges::find(list, id, &Known::data); it != list.end() && it->name != toQString(name.get())) {
+        it->name = toQString(name.get());
+        saveKnown(list);
+    }
 }
 
 void VaultController::addAnother()
 {
+    if (!canAddVault())
+        return setError(tr("You can have up to %1 vaults.").arg(maxVaults));
+    if (status_ == Unlocked) { // the others stay open, so that the main vault can get the new one's key
+        if (busy_ || adding_)
+            return;
+        adding_ = true;
+        Q_EMIT statusChanged();
+        return;
+    }
     if (status_ == Setup || !closeVault())
         return;
     setStatus(Setup);
-    Q_EMIT vaultsChanged();
 }
 
 void VaultController::cancelAdding()
 {
-    if (busy_ || status_ != Setup)
+    if (busy_)
         return;
-    clearError();
-    openLocalVault();
-    Q_EMIT vaultsChanged();
+    if (adding_) {
+        clearError();
+        adding_ = false;
+        Q_EMIT statusChanged();
+    } else if (status_ == Setup) {
+        clearError();
+        openLocalVault();
+    }
 }
 
-void VaultController::openLocalVault()
+std::shared_ptr<pm_vault> VaultController::load(const Known& k, pm_status& status)
+{
+    status = PM_OK;
+    if (const auto vault = loaded_.value(k.data))
+        return vault;
+    Storage storage;
+    const Text dataDir(dataRoot() + k.data), cache(cacheDir());
+    const pm_config config{sizeof(pm_config), dataDir, cache};
+    Vault vault;
+    status = storageFor(k.folder)(out(storage));
+    if (status == PM_OK)
+        status = pm_vault_open(&config, storage.get(), out(vault));
+    if (status != PM_OK)
+        return {};
+    return loaded_[k.data] = std::shared_ptr<pm_vault>(std::move(vault));
+}
+
+void VaultController::openLocalVault(const QString& id)
 {
     const auto list = known();
     if (list.isEmpty())
         return;
-    const QString current = QSettings().value(u"currentVault"_s).toString();
-    auto it = std::ranges::find(list, current, &Known::data);
+    auto it = std::ranges::find(list, id.isEmpty() ? mainVault() : id, &Known::data);
     if (it == list.end())
         it = list.begin();
-    folder_ = it->folder;
     data_ = it->data;
     name_ = it->name;
-    Storage storage;
-    const Text dataDir(dataRoot() + data_), cache(cacheDir());
-    pm_config config{sizeof(pm_config), dataDir, cache};
-    Vault vault;
-    pm_status status = storageFor(folder_)(out(storage));
-    if (status == PM_OK)
-        status = pm_vault_open(&config, storage.get(), out(vault));
-    vault_ = std::move(vault);
+    pm_status status = PM_OK;
+    vault_ = load(*it, status);
     // Even on failure: never offer to set up a new vault over one that can't be opened right now.
     setStatus(Locked);
     loadSealedKey();
@@ -363,8 +587,10 @@ void VaultController::openLocalVault()
 
 void VaultController::setUp(const QString& folder, const QString& name, std::function<Opened(const pm_config&, pm_storage*)> work, bool isNew)
 {
-    if (busy_ || status_ != Setup)
+    if (busy_ || (status_ != Setup && !adding_))
         return;
+    if (!canAddVault())
+        return setError(tr("You can have up to %1 vaults.").arg(maxVaults));
     clearError();
     setBusy(true);
     // The local copy. Only kept if everything works.
@@ -399,13 +625,22 @@ void VaultController::setUp(const QString& folder, const QString& name, std::fun
                 return;
             }
             const auto finish = [=, this] {
-                vault_ = o.vault;
-                folder_ = folder;
-                data_ = data;
+                loaded_[data] = o.vault;
                 auto list = known();
                 list << Known{name, folder, data};
-                saveKnown(list, data);
+                saveKnown(list);
                 setBusy(false);
+                if (adding_) {
+                    adding_ = false;
+                    open_.insert(data);
+                    nameChanged(data);
+                    show(data);
+                    openOthers();
+                    Q_EMIT statusChanged();
+                    return sync();
+                }
+                vault_ = o.vault;
+                data_ = data;
                 unlocked();
                 lastPassword_ = QDateTime::currentDateTimeUtc();
             };
@@ -430,8 +665,10 @@ void VaultController::setUp(const QString& folder, const QString& name, std::fun
 
 void VaultController::createVault(const QString& name, const QString& password, bool onOneDrive)
 {
-    if (busy_ || status_ != Setup)
+    if (busy_ || (status_ != Setup && !adding_))
         return;
+    if (!canAddVault())
+        return setError(tr("You can have up to %1 vaults.").arg(maxVaults));
     if (name.trimmed().isEmpty())
         return setError(tr("Give the vault a name."));
     if (password.size() < minPasswordLength)
@@ -457,8 +694,10 @@ void VaultController::createVault(const QString& name, const QString& password, 
 
 void VaultController::addExistingVault(const QUrl& url, const QString& password, const QString& secretKey)
 {
-    if (busy_ || status_ != Setup)
+    if (busy_ || (status_ != Setup && !adding_))
         return;
+    if (!canAddVault())
+        return setError(tr("You can have up to %1 vaults.").arg(maxVaults));
     const bool onedrive = url.scheme() == u"onedrive" && oneDriveReady_;
     const QString folder = onedrive ? u"onedrive:"_s : QDir::cleanPath(url.toLocalFile());
     if (folder.isEmpty() || (!onedrive && !QDir(folder).exists()))
@@ -488,14 +727,11 @@ void VaultController::addExistingVault(const QUrl& url, const QString& password,
 
 void VaultController::unlocked()
 {
-    Secret name;
-    pm_vault_get_name(vault_.get(), out(name));
-    name_ = toQString(name.get());
-    auto list = known(); // it may have been renamed on another device
-    if (const auto it = std::ranges::find(list, data_, &Known::data); it != list.end() && it->name != name_) {
-        it->name = name_;
-        saveKnown(list, data_);
-    }
+    open_ = {data_};
+    shown_ = data_;
+    all_ = chosen_ = false;
+    nameChanged(data_);
+    name_ = vaultName(data_);
     failures_ = 0;
     clearError();
     refresh();
@@ -503,7 +739,9 @@ void VaultController::unlocked()
     makeSealedKey();
     syncRegularly_.start();
     idle_.start();
-    if (!usesOneDrive() || oneDriveReady_)
+    openOthers();
+    const auto list = known(); // the others aren't open yet
+    if (oneDriveReady_ || std::ranges::none_of(list, [](const Known& k) { return k.folder == u"onedrive:"; }))
         return sync();
     store_->read(oneDriveToken, [this](const QByteArray& token, const QString&) {
         oneDrive_->setRefreshToken(QString::fromUtf8(token));
@@ -536,6 +774,7 @@ void VaultController::unlock(const QString& password)
             [this](pm_status status) {
                 setBusy(false);
                 if (status != PM_OK) {
+                    pm_vault_lock(vault_.get());
                     if (status == PM_ERR_WRONG_CREDENTIALS && ++failures_ >= maxFailures)
                         dropKeptKey();
                     return reportError(status);
@@ -563,16 +802,21 @@ void VaultController::lock()
     syncRegularly_.stop();
     syncSoon_.stop();
     idle_.stop();
-    pm_vault_cancel_sync(vault_.get());
+    for (const auto& vault : std::as_const(loaded_))
+        pm_vault_cancel_sync(vault.get());
     keptKey_.reset();
     if (systemUnlockEnabled() && !usesSealedKey())
         pm_vault_export_key(vault_.get(), out(keptKey_));
-    pm_vault_lock(vault_.get());
+    for (const auto& vault : std::as_const(loaded_))
+        pm_vault_lock(vault.get());
+    open_.clear();
+    adding_ = false;
     clipboard_.clearSecret();
-    entries_.setList({});
-    trash_.setList({});
+    entries_.clear();
+    trash_.clear();
     categories_.clear();
     categoryTotals_.clear();
+    categoryKeys_.clear();
     templates_.clear();
     Q_EMIT categoriesChanged();
     Q_EMIT templatesChanged();
@@ -581,6 +825,8 @@ void VaultController::lock()
     closeRecoveryKey();
     setSearchText({});
     setStatus(Locked);
+    if (data_ != mainVault() && closeVault()) // the next unlock is for everything again
+        openLocalVault();
 }
 
 void VaultController::dropKeptKey()
@@ -757,29 +1003,44 @@ void VaultController::unlockWithSealedKey()
 
 // ---------- Filling in logins ----------
 
-static QVariantList toLogins(const pm_list* list)
+static QVariantMap toLogin(const QString& vaultId, const pm_summary& s)
 {
-    QVariantList out;
-    pm_summary s;
-    for (size_t i = 0; pm_list_get(list, i, &s) == PM_OK; ++i)
-        out << QVariantMap{{u"entry"_s, toHex(s.id)}, {u"title"_s, toQString(s.title)}, {u"username"_s, toQString(s.username)}};
-    return out;
+    return {{u"entry"_s, toRef(vaultId, s.id)}, {u"title"_s, toQString(s.title)}, {u"username"_s, toQString(s.username)}};
 }
 
 std::optional<QVariantList> VaultController::loginsFor(const QString& origin) const
 {
-    List list;
-    if (status_ != Unlocked || pm_vault_find_for_url(vault_.get(), Text(origin), out(list)) != PM_OK)
+    if (status_ != Unlocked)
         return {};
-    return toLogins(list.get());
+    QVariantList out;
+    for (const OpenVault& v : openVaults()) {
+        List list;
+        if (pm_vault_find_for_url(v.vault, Text(origin), pmx::out(list)) != PM_OK)
+            return {};
+        pm_summary s;
+        for (size_t i = 0; pm_list_get(list.get(), i, &s) == PM_OK; ++i)
+            out << toLogin(v.id, s);
+    }
+    return out;
 }
 
 QVariantList VaultController::searchLogins(const QString& text) const
 {
-    List list;
-    if (status_ != Unlocked || text.trimmed().isEmpty() || pm_vault_search(vault_.get(), Text(text), 20, out(list)) != PM_OK)
+    if (status_ != Unlocked || text.trimmed().isEmpty())
         return {};
-    return toLogins(list.get());
+    QList<std::pair<int, QVariant>> found;
+    for (const OpenVault& v : openVaults()) {
+        List list;
+        pm_vault_search(v.vault, Text(text), 20, out(list));
+        pm_summary s;
+        for (size_t i = 0; pm_list_get(list.get(), i, &s) == PM_OK; ++i)
+            found << std::pair(s.score, QVariant(toLogin(v.id, s)));
+    }
+    std::ranges::stable_sort(found, std::greater{}, &std::pair<int, QVariant>::first);
+    QVariantList out;
+    for (const auto& f : found.first(std::min<qsizetype>(found.size(), 20)))
+        out << f.second;
+    return out;
 }
 
 QVariantMap VaultController::loginValues(const QString& id)
@@ -808,13 +1069,13 @@ void VaultController::showRecoveryKey(const QString& password)
     clearError();
     setBusy(true);
     auto pw = shared(secret(password));
-    store_->read(secretName(vault_.get()), [=, this](const QByteArray& bytes, const QString& error) {
+    store_->read(secretName(openVault(shown_)), [=, this](const QByteArray& bytes, const QString& error) {
         if (!error.isEmpty()) {
             setBusy(false);
             return setError(tr("The secret key couldn't be read from the system's wallet: %1").arg(error));
         }
         auto key = shared(secret(bytes));
-        run([=, vault = vault_] { return pm_vault_check_password(vault.get(), pw.get(), key.get()); },
+        run([=, vault = loaded_.value(shown_)] { return pm_vault_check_password(vault.get(), pw.get(), key.get()); },
             [=, this](pm_status status) {
                 setBusy(false);
                 if (status != PM_OK)
@@ -871,8 +1132,8 @@ void VaultController::closeRecoveryKey()
 RecoverySheet VaultController::recoverySheet() const
 {
     pm_id id{};
-    pm_vault_get_id(vault_.get(), &id);
-    return {name_, toHex(id), recoveryKey_};
+    pm_vault_get_id(openVault(shown_), &id);
+    return {vaultName(shown_), toHex(id), recoveryKey_};
 }
 
 void VaultController::printRecoverySheet()
@@ -897,7 +1158,9 @@ bool VaultController::saveRecoverySheet(const QUrl& url)
     if (recoveryKey_.isEmpty() || path.isEmpty())
         return false;
     const QString clean = QDir::cleanPath(path);
-    if (clean.startsWith(QDir::cleanPath(vaultsFolder()) + u'/') || (!usesOneDrive() && clean.startsWith(QDir::cleanPath(folder_) + u'/'))) {
+    const auto list = known();
+    if (clean.startsWith(QDir::cleanPath(vaultsFolder()) + u'/')
+        || std::ranges::any_of(list, [&](const Known& k) { return k.folder != u"onedrive:" && clean.startsWith(QDir::cleanPath(k.folder) + u'/'); })) {
         setError(tr("Don't keep the recovery sheet in the vault folder: anyone who gets the vault would have both."));
         return false;
     }
@@ -919,13 +1182,13 @@ void VaultController::changePassword(const QString& oldPassword, const QString& 
     clearError();
     setBusy(true);
     auto oldPw = shared(secret(oldPassword)), newPw = shared(secret(newPassword));
-    store_->read(secretName(vault_.get()), [=, this](const QByteArray& bytes, const QString& error) {
+    store_->read(secretName(openVault(shown_)), [=, this](const QByteArray& bytes, const QString& error) {
         if (!error.isEmpty()) {
             setBusy(false);
             return setError(tr("The secret key couldn't be read from the system's wallet: %1").arg(error));
         }
         auto key = shared(secret(bytes));
-        run([=, vault = vault_] { return pm_vault_change_password(vault.get(), oldPw.get(), key.get(), newPw.get()); },
+        run([=, vault = loaded_.value(shown_)] { return pm_vault_change_password(vault.get(), oldPw.get(), key.get(), newPw.get()); },
             [this](pm_status status) {
                 setBusy(false);
                 if (status != PM_OK)
@@ -949,7 +1212,7 @@ void VaultController::readImport(const QUrl& url)
     QByteArray json = file.readAll();
     Import import;
     const pm_status status = pm_import_read_enpass(
-        vault_.get(), {reinterpret_cast<const uint8_t*>(json.constData()), static_cast<size_t>(json.size())}, out(import));
+        openVault(shown_), {reinterpret_cast<const uint8_t*>(json.constData()), static_cast<size_t>(json.size())}, out(import));
     json.fill(0);
     if (status == PM_ERR_CORRUPT)
         return setError(tr("That isn't an Enpass JSON export. In Enpass, choose File > Export and the .json format."));
@@ -1020,68 +1283,110 @@ bool VaultController::deleteImportFile()
 
 void VaultController::refresh()
 {
-    List list, trash;
     loadCategories();
-    pm_vault_search(vault_.get(), Text(searchText_), 0, out(list));
-    pm_vault_list_trash(vault_.get(), out(trash));
-    if (category_.isEmpty() || !searchText_.trimmed().isEmpty()) { // a search looks everywhere
-        entries_.setList(std::move(list));
-    } else {
-        QStringList shown{category_ == u"none" ? QString() : category_}; // and those inside of it
+    const bool searching = !searchText_.trimmed().isEmpty();
+    std::vector<EntryModel::Source> found, trash;
+    for (const OpenVault& v : shownVaults()) {
+        List list, deleted;
+        pm_vault_search(v.vault, Text(searchText_), 0, out(list));
+        pm_vault_list_trash(v.vault, out(deleted));
+        found.push_back({v.id, v.name, std::move(list)});
+        trash.push_back({v.id, v.name, std::move(deleted)});
+    }
+    std::function<bool(const EntryModel::Source&, const pm_summary&)> keep;
+    if (!category_.isEmpty() && !searching) { // a search looks everywhere
+        QSet<QString> wanted{category_ == u"none" ? QString() : category_}; // and those inside of it
         for (const auto& c : std::as_const(categories_))
             if (c.toMap()[u"parents"_s].toStringList().contains(category_))
-                shown << c.toMap()[u"categoryId"_s].toString();
-        entries_.setList(std::move(list), [&](const pm_summary& s) {
-            return shown.contains(s.category == pm_id{} ? QString() : toHex(s.category));
-        });
+                wanted << c.toMap()[u"categoryId"_s].toString();
+        keep = [this, wanted](const EntryModel::Source& from, const pm_summary& s) {
+            return wanted.contains(categoryKeys_.value(toRef(from.vaultId, s.category)));
+        };
     }
-    trash_.setList(std::move(trash));
+    entries_.setLists(std::move(found), searching ? EntryModel::ByScore : EntryModel::ByTitle, keep);
+    trash_.setLists(std::move(trash), EntryModel::Newest);
 }
 
-void VaultController::loadCategories()
+// One vault's categories are known by their IDs. For several vaults, categories with the same name in the same place
+// are shown as one, which is known by its path.
+VaultController::Tree VaultController::buildTree(const QList<OpenVault>& vaults) const
 {
-    struct Node { QString id, name; };
-    QHash<QString, QList<Node>> inside; // by the category around them, in order of name
+    struct Node { QString key, name; };
+    Tree tree;
+    QHash<QString, QList<Node>> inside; // by the category around them
     QHash<QString, int> counts;         // items directly in each
-    QVariantList templates;
-    List categories, templateList, all;
-    pm_vault_list_categories(vault_.get(), out(categories));
-    pm_vault_list_templates(vault_.get(), out(templateList));
-    pm_vault_list(vault_.get(), out(all));
-    const auto parent = [](const pm_summary& s) { return s.category == pm_id{} ? QString() : toHex(s.category); };
-    pm_summary s;
-    for (size_t i = 0; pm_list_get(categories.get(), i, &s) == PM_OK; ++i)
-        inside[parent(s)] << Node{toHex(s.id), toQString(s.title)};
-    for (size_t i = 0; pm_list_get(templateList.get(), i, &s) == PM_OK; ++i)
-        templates << QVariantMap{{u"entryId"_s, toHex(s.id)}, {u"title"_s, toQString(s.title)}};
-    for (size_t i = 0; pm_list_get(all.get(), i, &s) == PM_OK; ++i)
-        ++counts[parent(s)];
-
-    QVariantList tree;
-    const std::function<int(const QString&, const QStringList&, const QString&)> add = [&](const QString& in, const QStringList& parents, const QString& path) {
+    int all = 0;
+    for (const OpenVault& v : vaults) {
+        List categories, items;
+        pm_vault_list_categories(v.vault, out(categories));
+        pm_vault_list(v.vault, out(items));
+        QHash<QString, QList<pm_summary>> children;
+        pm_summary s;
+        for (size_t i = 0; pm_list_get(categories.get(), i, &s) == PM_OK; ++i)
+            children[toHex(s.category)] << s;
+        const std::function<void(const pm_id&, const QString&)> add = [&](const pm_id& around, const QString& aroundKey) {
+            for (const pm_summary& c : children.value(toHex(around))) {
+                const QString name = toQString(c.title);
+                const QString key = vaults.size() == 1 ? toHex(c.id) : aroundKey + u'/' + name.toCaseFolded();
+                tree.keys[toRef(v.id, c.id)] = key;
+                auto& siblings = inside[aroundKey];
+                if (std::ranges::find(siblings, key, &Node::key) == siblings.end())
+                    siblings << Node{key, name};
+                add(c.id, key);
+            }
+        };
+        add({}, {});
+        for (size_t i = 0; pm_list_get(items.get(), i, &s) == PM_OK; ++i, ++all)
+            ++counts[tree.keys.value(toRef(v.id, s.category))];
+    }
+    const std::function<int(const QString&, const QStringList&, const QString&)> add = [&](const QString& around, const QStringList& parents, const QString& path) {
         int total = 0;
-        for (const Node& n : inside.value(in)) {
-            const qsizetype row = tree.size();
+        auto nodes = inside.value(around);
+        std::ranges::stable_sort(nodes, [](const Node& a, const Node& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+        for (const Node& n : std::as_const(nodes)) {
+            const qsizetype row = tree.rows.size();
             const QString ownPath = path + n.name;
-            tree << QVariant();
-            const int count = counts.value(n.id) + add(n.id, parents + QStringList{n.id}, ownPath + u" / "_s);
-            tree[row] = QVariantMap{{u"categoryId"_s, n.id}, {u"name"_s, n.name}, {u"path"_s, ownPath}, {u"parents"_s, parents},
-                                    {u"count"_s, count}, {u"hasChildren"_s, inside.contains(n.id)}};
+            tree.rows << QVariant();
+            const int count = counts.value(n.key) + add(n.key, parents + QStringList{n.key}, ownPath + u" / "_s);
+            tree.rows[row] = QVariantMap{{u"categoryId"_s, n.key}, {u"name"_s, n.name}, {u"path"_s, ownPath}, {u"parents"_s, parents},
+                                         {u"count"_s, count}, {u"hasChildren"_s, inside.contains(n.key)}};
             total += count;
         }
         return total;
     };
     add({}, {}, {});
-    const QVariantMap totals{{u"all"_s, static_cast<int>(pm_list_count(all.get()))}, {u"none"_s, counts.value(QString())}};
+    tree.totals = {{u"all"_s, all}, {u"none"_s, counts.value(QString())}};
+    return tree;
+}
+
+QVariantList VaultController::categoriesOf(const QString& vaultId) const
+{
+    auto* vault = openVault(vaultId);
+    return vault ? buildTree({OpenVault{vaultId, {}, vault}}).rows : QVariantList();
+}
+
+void VaultController::loadCategories()
+{
+    const auto vaults = shownVaults();
+    const Tree tree = buildTree(vaults);
+    categoryKeys_ = tree.keys;
+    QVariantList templates;
+    for (const OpenVault& v : vaults) {
+        List list;
+        pm_vault_list_templates(v.vault, out(list));
+        pm_summary s;
+        for (size_t i = 0; pm_list_get(list.get(), i, &s) == PM_OK; ++i)
+            templates << QVariantMap{{u"entryId"_s, toRef(v.id, s.id)}, {u"title"_s, toQString(s.title)}, {u"vaultName"_s, v.name}};
+    }
 
     // Only when something changed, as each signal makes the lists again.
     if (templates != templates_) {
         templates_ = templates;
         Q_EMIT templatesChanged();
     }
-    if (tree != categories_ || totals != categoryTotals_) {
-        categories_ = tree;
-        categoryTotals_ = totals;
+    if (tree.rows != categories_ || tree.totals != categoryTotals_) {
+        categories_ = tree.rows;
+        categoryTotals_ = tree.totals;
         Q_EMIT categoriesChanged();
     }
     const bool exists = category_.isEmpty() || (category_ == u"none" && !categories_.isEmpty())
@@ -1104,9 +1409,11 @@ void VaultController::setCategory(const QString& id)
 
 bool VaultController::saveCategory(const QString& id, const QString& name, const QString& parent)
 {
+    if (all_) // which vault is it for?
+        return false;
     pmx::Entry entry;
     const pm_id own = fromHex(id), in = parent.isEmpty() ? pm_id{} : fromHex(parent);
-    pm_status s = id.isEmpty() ? pm_entry_new(vault_.get(), Text(u"category"_s), out(entry)) : pm_entry_load(vault_.get(), &own, out(entry));
+    pm_status s = id.isEmpty() ? pm_entry_new(openVault(shown_), Text(u"category"_s), out(entry)) : pm_entry_load(openVault(shown_), &own, out(entry));
     if (s == PM_OK)
         s = pm_entry_set_title(entry.get(), Text(name.trimmed()));
     if (s == PM_OK)
@@ -1123,8 +1430,10 @@ bool VaultController::saveCategory(const QString& id, const QString& name, const
 
 void VaultController::removeCategory(const QString& hex)
 {
+    if (all_)
+        return;
     const pm_id id = fromHex(hex);
-    if (const pm_status s = pm_vault_remove_category(vault_.get(), &id); s != PM_OK)
+    if (const pm_status s = pm_vault_remove_category(openVault(shown_), &id); s != PM_OK)
         reportError(s);
     entriesChanged();
 }
@@ -1145,78 +1454,82 @@ void VaultController::entriesChanged()
     syncSoon_.start();
 }
 
-EntryEditor* VaultController::makeEditor(pm_status status, pmx::Entry entry)
+EntryEditor* VaultController::makeEditor(pm_status status, const QString& vaultId, pmx::Entry entry)
 {
     if (status != PM_OK) {
         reportError(status);
         return nullptr;
     }
-    auto* editor = new EntryEditor(this, std::move(entry));
+    auto* editor = new EntryEditor(this, vaultId, std::move(entry));
     QJSEngine::setObjectOwnership(editor, QJSEngine::JavaScriptOwnership);
     return editor;
 }
 
-EntryEditor* VaultController::newEntry()
+EntryEditor* VaultController::newEntry(const QString& vaultId)
 {
+    const QString in = vaultId.isEmpty() ? shown_ : vaultId;
     pmx::Entry entry;
-    const pm_status status = pm_entry_new(vault_.get(), Text(u"login"_s), out(entry));
-    if (status == PM_OK && !category_.isEmpty() && category_ != u"none") {
-        const pm_id id = fromHex(category_);
-        pm_entry_set_category(entry.get(), &id);
-    }
-    return makeEditor(status, std::move(entry));
+    const pm_status status = pm_entry_new(openVault(in), Text(u"login"_s), out(entry));
+    if (status == PM_OK && !category_.isEmpty())
+        for (auto i = categoryKeys_.cbegin(); i != categoryKeys_.cend(); ++i)
+            if (const Ref category = fromRef(i.key()); i.value() == category_ && category.vaultId == in) {
+                pm_entry_set_category(entry.get(), &category.id);
+                break;
+            }
+    return makeEditor(status, in, std::move(entry));
 }
 
-EntryEditor* VaultController::newFromTemplate(const QString& hex)
+EntryEditor* VaultController::newFromTemplate(const QString& ref)
 {
-    const pm_id id = fromHex(hex);
+    const auto [vaultId, id] = fromRef(ref);
     pmx::Entry entry;
-    const pm_status status = pm_entry_new_from_template(vault_.get(), &id, out(entry));
-    return makeEditor(status, std::move(entry));
+    const pm_status status = pm_entry_new_from_template(openVault(vaultId), &id, out(entry));
+    return makeEditor(status, vaultId, std::move(entry));
 }
 
 EntryEditor* VaultController::newTemplate()
 {
     pmx::Entry entry;
-    const pm_status status = pm_entry_new(vault_.get(), Text(u"template"_s), out(entry));
-    return makeEditor(status, std::move(entry));
+    const pm_status status = pm_entry_new(openVault(shown_), Text(u"template"_s), out(entry));
+    return makeEditor(status, shown_, std::move(entry));
 }
 
 EntryEditor* VaultController::templateFrom(EntryEditor* from)
 {
     pmx::Entry entry;
     const pm_status status = pm_template_new_from_entry(from ? from->handle() : nullptr, out(entry));
-    return makeEditor(status, std::move(entry));
+    return makeEditor(status, from ? from->vaultId() : QString(), std::move(entry));
 }
 
-EntryEditor* VaultController::openEntry(const QString& hex)
+EntryEditor* VaultController::openEntry(const QString& ref)
 {
-    const pm_id id = fromHex(hex);
+    const auto [vaultId, id] = fromRef(ref);
     pmx::Entry entry;
-    const pm_status status = pm_entry_load(vault_.get(), &id, out(entry));
-    return makeEditor(status, std::move(entry));
+    const pm_status status = pm_entry_load(openVault(vaultId), &id, out(entry));
+    return makeEditor(status, vaultId, std::move(entry));
 }
 
-void VaultController::trashEntry(const QString& hex)
+void VaultController::trashEntry(const QString& ref)
 {
-    const pm_id id = fromHex(hex);
-    if (const pm_status s = pm_vault_trash_entry(vault_.get(), &id); s != PM_OK)
+    const auto [vaultId, id] = fromRef(ref);
+    if (const pm_status s = pm_vault_trash_entry(openVault(vaultId), &id); s != PM_OK)
         reportError(s);
     entriesChanged();
 }
 
-void VaultController::restoreEntry(const QString& hex)
+void VaultController::restoreEntry(const QString& ref)
 {
-    const pm_id id = fromHex(hex);
-    if (const pm_status s = pm_vault_restore_entry(vault_.get(), &id); s != PM_OK)
+    const auto [vaultId, id] = fromRef(ref);
+    if (const pm_status s = pm_vault_restore_entry(openVault(vaultId), &id); s != PM_OK)
         reportError(s);
     entriesChanged();
 }
 
-void VaultController::emptyTrash()
+void VaultController::emptyTrash() // of what is shown
 {
-    if (const pm_status s = pm_vault_empty_trash(vault_.get()); s != PM_OK)
-        reportError(s);
+    for (const OpenVault& v : shownVaults())
+        if (const pm_status s = pm_vault_empty_trash(v.vault); s != PM_OK)
+            reportError(s);
     entriesChanged();
 }
 
@@ -1295,45 +1608,67 @@ void VaultController::sync()
     syncing_ = true;
     Q_EMIT syncingChanged();
     struct Result {
-        pm_status status;
+        QString id, name;
+        std::shared_ptr<pm_vault> vault;
+        pm_status status = PM_OK;
         QStringList warnings;
     };
+    QList<Result> work;
+    for (const OpenVault& v : openVaults())
+        work << Result{v.id, v.name, loaded_.value(v.id)};
     run(
-        [vault = vault_] {
-            Changes changes;
-            Result r{pm_vault_sync(vault.get(), out(changes)), {}};
-            for (size_t i = 0; i < pm_changes_warning_count(changes.get()); ++i)
-                r.warnings << toQString(pm_changes_warning(changes.get(), i));
-            return r;
+        [work]() mutable {
+            for (Result& r : work) { // those locked in the meantime fail right away
+                Changes changes;
+                r.status = pm_vault_sync(r.vault.get(), out(changes));
+                for (size_t i = 0; i < pm_changes_warning_count(changes.get()); ++i)
+                    r.warnings << (work.size() > 1 ? r.name + u": "_s : QString()) + toQString(pm_changes_warning(changes.get(), i));
+            }
+            return work;
         },
-        [this, vault = vault_](const Result& r) {
+        [this](const QList<Result>& results) {
             syncing_ = false;
             Q_EMIT syncingChanged();
             const bool again = std::exchange(syncAgain_, false);
-            if (status_ == Locked && !vault_) // perhaps because this sync still had it. Queued, to let go of it first.
-                QMetaObject::invokeMethod(this, [this] {
-                    if (status_ == Locked && !vault_) {
-                        clearError();
-                        openLocalVault();
-                    }
-                }, Qt::QueuedConnection);
             if (status_ != Unlocked)
                 return;
-            if (vault != vault_) // another vault was opened meanwhile
-                return syncSoon_.start();
-            if (r.status == PM_ERR_KEY_CHANGED)
-                lock();
-            else
-                refresh();
+            QStringList warnings;
+            bool offline = false, locked = false;
+            for (const Result& r : results) {
+                warnings << r.warnings;
+                if (!open_.contains(r.id)) // locked and unlocked again meanwhile
+                    continue;
+                if (r.status == PM_ERR_KEY_CHANGED) {
+                    if (r.id == data_ || r.id == mainVault()) {
+                        lock();
+                        return reportError(r.status);
+                    }
+                    pm_vault_lock(r.vault.get());
+                    open_.remove(r.id);
+                    locked = true;
+                    setError(tr("The vault key of “%1” was replaced on another device. Unlock it again with its master password.").arg(r.name));
+                } else if (r.status == PM_ERR_OFFLINE) {
+                    offline = true;
+                } else if (r.status != PM_OK && r.status != PM_ERR_CANCELLED && r.status != PM_ERR_LOCKED) {
+                    reportError(r.status);
+                }
+            }
+            if (!open_.contains(shown_)) {
+                Q_EMIT closing(); // an open page can be from that vault
+                shown_ = data_;
+            }
+            refresh();
+            if (locked)
+                Q_EMIT vaultsChanged();
             Q_EMIT oneDriveChanged();
             if (oneDriveSignInNeeded())
                 setError(tr("Sign in to OneDrive again to keep syncing. Your changes are saved on this device."));
-            else if (r.status == PM_ERR_OFFLINE && usesOneDrive())
+            else if (offline && usesOneDrive())
                 setError(tr("OneDrive can't be reached. Your changes are saved on this device."));
-            else if (r.status != PM_OK && r.status != PM_ERR_CANCELLED)
-                reportError(r.status);
-            if (warnings_ != r.warnings) {
-                warnings_ = r.warnings;
+            else if (offline)
+                reportError(PM_ERR_OFFLINE);
+            if (warnings_ != warnings) {
+                warnings_ = warnings;
                 Q_EMIT warningsChanged();
             }
             if (again)
