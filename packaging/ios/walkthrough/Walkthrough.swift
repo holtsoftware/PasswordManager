@@ -339,7 +339,8 @@ final class Walkthrough: XCTestCase {
                 dump("\(name)-\(step)", apps)
                 shown = host(among: apps)
                 if shown != nil { break }
-                if let b = systemElement(buttons, in: apps) {
+                // The first is to choose, the last to go on.
+                if let b = systemElement(step == 1 ? buttons : [buttons.last!], in: apps) {
                     print("iOS's window: tapping '\(b.label)'")
                     b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 }
@@ -358,7 +359,7 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(registered, "The website got no passkey")
 
         safari.webViews.buttons["Use passkey"].tap()
-        choose("Passkey · eve", "43-sign-in", ["Password Manager", "Continue", "Other Options", "Other Sign In Options", "Other Sign-In Options"])
+        choose("Passkey · eve", "43-sign-in", ["Password Manager…", "Continue"])
         let works = result("passkey works").waitForExistence(timeout: 30)
         dump("44-signed-in", apps)
         XCTAssertTrue(works, "The website didn't accept the passkey")
@@ -409,6 +410,7 @@ final class Walkthrough: XCTestCase {
 
         let login = XCUIApplication(bundleIdentifier: "test.login")
         let apps = [login, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+                    XCUIApplication(bundleIdentifier: "com.apple.SafariViewService"),
                     XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")]
         login.terminate()
         login.launch()
@@ -417,7 +419,7 @@ final class Walkthrough: XCTestCase {
         dump("53-offer", apps)
         // iOS offers nothing above the keyboard, because it doesn't know that we have codes. The field's menu has AutoFill.
         var shown: XCUIApplication?
-        var chose = false
+        var chose = false, tapped = false
         for step in 1...8 {
             shown = host(among: apps)
             if shown != nil { break }
@@ -428,28 +430,50 @@ final class Walkthrough: XCTestCase {
             } else if chose { // iOS asks which app to use, in a window that belongs to none of these programs
                 print("iOS's window: tapping where it has our app")
                 chose = false
+                tapped = true
                 login.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.456)).tap()
                 sleep(4)
+            } else if tapped { // it is there, but XCTest can't see into it
+                break
             } else {
                 login.textFields["Code"].press(forDuration: 1.2)
             }
             sleep(3)
             dump("54-codes-\(step)", apps)
         }
-        guard let ours = shown else { return XCTFail("Autofill for codes isn't there") }
-        let search = ours.searchFields.firstMatch
-        unlockAutofill(in: ours, until: search)
-        XCTAssertTrue(search.exists, "Autofill for codes stays locked")
-        search.tap()
-        sleep(2)
-        search.typeText("yak")
-        sleep(3)
-        dump("55-found", apps)
-        ours.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
-        let kind = ours.alerts.buttons["2FA code"]
-        XCTAssertTrue(kind.waitForExistence(timeout: 15), "The item's code isn't offered")
-        dump("55-kinds", apps)
-        kind.tap()
+        if let ours = shown {
+            print("Autofill for codes: seen in \(ours)")
+            let search = ours.searchFields.firstMatch
+            unlockAutofill(in: ours, until: search)
+            XCTAssertTrue(search.exists, "Autofill for codes stays locked")
+            search.tap()
+            sleep(2)
+            search.typeText("yak")
+            sleep(3)
+            dump("55-found", apps)
+            ours.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
+            let kind = ours.alerts.buttons["2FA code"]
+            XCTAssertTrue(kind.waitForExistence(timeout: 15), "The item's code isn't offered")
+            dump("55-kinds", apps)
+            kind.tap()
+        } else {
+            print("Autofill for codes: by position")
+            func tapAt(_ y: Double) { // in points, on a screen that is 874 high
+                login.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y / 874)).tap()
+                sleep(4)
+            }
+            for _ in 1...2 { showFace(matching: true) }
+            sleep(4)
+            shot("55-unlocked")
+            tapAt(153)
+            login.textFields["Code"].typeText("yak") // goes to wherever the cursor really is
+            sleep(3)
+            shot("55-found")
+            tapAt(225)
+            shot("55-kinds")
+            tapAt(467)
+            shot("55-chosen")
+        }
         XCTAssertTrue(login.staticTexts["code length=6"].waitForExistence(timeout: 20), "The code wasn't filled in")
         dump("56-done", apps)
     }

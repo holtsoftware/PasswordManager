@@ -70,7 +70,7 @@ sim terminate "$phone" $app
 # Once a minute, record what the app and the computer are doing.
 record() { # the walkthrough's number, and the minute
     f="$out/recorded/$1-$(printf %02d "$2").txt"
-    { date; sim spawn "$phone" launchctl list | grep -o 'UIKitApplication:[^[]*' | tr '\n' ' '; top -l 2 -n 8 -o cpu -stats pid,command,cpu,time | tail -20; } > "$f" 2>&1
+    { date; sim spawn "$phone" launchctl list | grep -oE '[^[:space:]]*(UIKitApplication|ViewService|[Aa]uto[Ff]ill|Authentication)[^[]*' | tr '\n' ' '; top -l 2 -n 8 -o cpu -stats pid,command,cpu,time | tail -20; } > "$f" 2>&1
     for pid in $(pgrep -x passwordmanager; pgrep -x autofill); do
         sudo -n perl -e 'alarm shift; exec @ARGV' 40 sample "$pid" 1 -mayDie -file "$f.$pid" >> "$f" 2>&1
         sudo -n cat "$f.$pid" 2>/dev/null | sed -n '/^Date/p;/Call graph/,/Total number/p' | cut -c1-200 | head -250 >> "$f"

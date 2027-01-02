@@ -433,6 +433,7 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
 - (void)chooseTextFrom:(const QString&)chosen
 {
     const QString ref = chosen;
+    [self.view endEditing:YES];
     [self work:^(FillVaults* vaults) {
         const auto values = vaults->values(ref);
         const bool username = values && !values->username.isEmpty(), password = values && !values->password.isEmpty(), code = values && !values->otp.isEmpty();
