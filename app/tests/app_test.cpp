@@ -1,4 +1,5 @@
 #include "accessiblerefresh.h"
+#include "appclient.h"
 #include "browserbridge.h"
 #include "clipboard.h"
 #include "keyseal.h"
@@ -34,6 +35,8 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <atomic>
+#include <thread>
 
 using namespace Qt::StringLiterals;
 
@@ -1742,6 +1745,120 @@ private Q_SLOTS:
         createSystemAuth()->canSign(); // whatever the answer, asking has to work
     }
 #endif
+
+    // Requests from Windows, which come in through a program of ours.
+    void passkeysFromWindows()
+    {
+        auto c = make();
+        BrowserBridge bridge(c.get());
+        const QTemporaryDir dir;
+        const QString path = dir.filePath(u"socket"_s);
+        std::atomic<bool> cancel = false;
+        std::atomic<int> starts = 0;
+        // On its own thread, as in that program. `meanwhile` is what the user does.
+        const auto run = [&](const PasskeyAsk& ask, const std::function<void()>& meanwhile, int timeout = 60000) {
+            PasskeyAnswer answer;
+            std::atomic<bool> done = false;
+            std::thread t([&] {
+                answer = askApp(ask, path, [&] {
+                    ++starts;
+                    QMetaObject::invokeMethod(&bridge, [&] { bridge.listen(path); }, Qt::QueuedConnection);
+                }, [&] { return cancel.load(); }, timeout);
+                done = true;
+            });
+            meanwhile();
+            for (int i = 0; i < 12000 && !done; ++i)
+                QTest::qWait(5);
+            if (!done)
+                cancel = true; // or it would wait on
+            t.join();
+            return answer;
+        };
+        const auto kind = [&] { return bridge.question().value(u"kind"_s).toString(); };
+        const auto entry = [&] { return bridge.question().value(u"entries"_s).toList().value(0).toMap().value(u"entry"_s).toString(); };
+        const QByteArray hash(32, 'h');
+        PasskeyAsk create;
+        create.creating = true;
+        create.site = u"ibis.example"_s;
+        create.clientDataHash = hash;
+        create.userId = "user-1";
+        create.userName = u"eve"_s;
+
+        // The app isn't running yet, and then the vault is locked.
+        int shown = 0;
+        connect(&bridge, &BrowserBridge::showWindow, this, [&] { ++shown; });
+        const auto made = run(create, [&] {
+            QTRY_VERIFY_WITH_TIMEOUT(shown > 0, 20000);
+            QVERIFY(bridge.question().isEmpty());
+            c->unlock(password);
+            QTRY_COMPARE_WITH_TIMEOUT(kind(), u"create"_s, 30000); // not "connect": no browser asks
+            QCOMPARE(bridge.question().value(u"site"_s).toString(), u"ibis.example"_s);
+            QCOMPARE(bridge.question().value(u"user"_s).toString(), u"eve"_s);
+            bridge.allow();
+        });
+        QCOMPARE(starts.load(), 1);
+        QCOMPARE(made.result, PasskeyAnswer::Done);
+        QVERIFY(made.authenticatorData.contains(made.credentialId));
+
+        PasskeyAsk get;
+        get.site = create.site;
+        get.clientDataHash = hash;
+        get.mustVerify = true;
+        const auto login = run(get, [&] {
+            QTRY_COMPARE_WITH_TIMEOUT(kind(), u"get"_s, 20000);
+            QCOMPARE(bridge.question().value(u"verify"_s).toString(), u"password"_s);
+            bridge.allow(entry(), password);
+        });
+        QCOMPARE(login.result, PasskeyAnswer::Done);
+        QVERIFY(login.credentialId == made.credentialId && login.userId == "user-1" && !login.signature.isEmpty());
+        QCOMPARE(login.authenticatorData[32] & 5, 5); // present, and verified
+
+        const auto refuse = [&] { QTRY_VERIFY_WITH_TIMEOUT(!kind().isEmpty(), 20000); bridge.deny(); };
+        QCOMPARE(run(get, refuse).result, PasskeyAnswer::Denied);
+        QCOMPARE(run(create, refuse).result, PasskeyAnswer::Denied);
+        create.credentials = {made.credentialId};
+        QCOMPARE(run(create, [] {}).result, PasskeyAnswer::Exists);
+        get.credentials = {"another"};
+        QCOMPARE(run(get, [] {}).result, PasskeyAnswer::NotFound);
+        get.credentials.clear();
+
+        // Windows gives up: the app stops asking.
+        const auto stopped = run(get, [&] { QTRY_COMPARE_WITH_TIMEOUT(kind(), u"get"_s, 20000); cancel = true; });
+        QCOMPARE(stopped.result, PasskeyAnswer::Failed);
+        QTRY_VERIFY(bridge.question().isEmpty());
+        cancel = false;
+
+        // Nothing of this gets to the user.
+        for (int i = 0; i < 5; ++i) {
+            PasskeyAsk bad = i < 3 ? get : create;
+            if (i == 0) bad.site.clear();
+            if (i == 1) bad.clientDataHash = "short";
+            if (i == 2) bad.site = u"co.uk"_s;
+            if (i == 3) bad.es256 = false;
+            if (i == 4) bad.userId.clear();
+            const auto result = run(bad, [] {}).result;
+            QVERIFY(result == PasskeyAnswer::Failed || result == PasskeyAnswer::NotFound);
+            QVERIFY(bridge.question().isEmpty());
+        }
+        // The same without our checks, and that this way in is only for passkeys.
+        QLocalSocket socket;
+        socket.connectToServer(path);
+        QVERIFY(socket.waitForConnected());
+        const auto send = [&](const QJsonObject& m) {
+            const QByteArray json = QJsonDocument(m).toJson();
+            const auto size = static_cast<quint32>(json.size());
+            socket.write(reinterpret_cast<const char*>(&size), 4);
+            socket.write(json);
+            socket.flush();
+        };
+        send({{u"id"_s, 1}, {u"system"_s, true}, {u"action"_s, u"passkeyGet"_s}, {u"origin"_s, u"https://ibis.example"_s},
+              {u"rpId"_s, u"ibis.example"_s}, {u"clientDataHash"_s, u"AAEC"_s}});
+        QTRY_VERIFY(socket.bytesAvailable() > 4);
+        QVERIFY(socket.readAll().contains("fallback"));
+        send({{u"id"_s, 2}, {u"system"_s, true}, {u"action"_s, u"logins"_s}, {u"origin"_s, u"https://ibis.example"_s}});
+        QTRY_COMPARE(kind(), u"connect"_s);
+        bridge.deny();
+    }
 
     // Requests that a broken or hostile program could send.
     void browserMisuse()

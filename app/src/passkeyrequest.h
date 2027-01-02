@@ -12,7 +12,7 @@
 bool isSharedDomain(const QString& domain);
 
 // A pm_passkey_request, and everything it points to. From {origin, rpId, challenge, userId, credentials, rpName,
-// userName, displayName}, with bytes in base64url.
+// userName, displayName}, with bytes in base64url. It can have clientDataHash instead of challenge.
 struct PasskeyRequest {
     PasskeyRequest(const QJsonObject& m, bool verified);
     PasskeyRequest(const PasskeyRequest&) = delete;

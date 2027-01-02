@@ -40,7 +40,10 @@ PasskeyRequest::PasskeyRequest(const QJsonObject& m, bool verified)
       userName(m[u"userName"_s].toString()), displayName(m[u"displayName"_s].toString())
 {
     const auto c = fromBase64(m[u"challenge"_s]), u = fromBase64(m[u"userId"_s]);
-    valid = c && u;
+    const bool hashed = m.contains(u"clientDataHash"_s); // Windows gives this instead of the challenge
+    const auto hash = fromBase64(m[u"clientDataHash"_s]);
+    clientDataHash = hash.value_or(QByteArray());
+    valid = (hashed ? hash && hash->size() == 32 : c.has_value()) && u;
     challenge = c.value_or(QByteArray());
     userId = u.value_or(QByteArray());
     const QJsonArray list = m[u"credentials"_s].toArray();
@@ -55,6 +58,7 @@ PasskeyRequest::PasskeyRequest(const QJsonObject& m, bool verified)
     r.origin = origin;
     r.rp_id = rpId;
     r.challenge = bytes(challenge);
+    r.client_data_hash = bytes(clientDataHash);
     r.user_verified = verified;
     r.credential_ids = idViews.data();
     r.credential_id_count = idViews.size();

@@ -108,7 +108,9 @@ void BrowserBridge::handle(QLocalSocket* socket, const QJsonObject& m)
     }
     if (vault_->status() != VaultController::Unlocked)
         return fail(socket, m, u"locked"_s);
-    if (!allowed_.contains(socket))
+    // The system asks for one passkey at a time, and each has its own question below.
+    const bool system = m[u"system"_s].toBool() && (action == u"passkeyCreate" || action == u"passkeyGet");
+    if (!system && !allowed_.contains(socket))
         return ask(socket, m, {{u"kind"_s, u"connect"_s}});
 
     if (action == u"logins" || action == u"fill") {
