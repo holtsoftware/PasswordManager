@@ -414,6 +414,14 @@ final class Walkthrough: XCTestCase {
         sleep(5)
         shot("52-saved")
 
+        // Once, iOS closed our window without putting the code in the field. So it's done several times.
+        let rounds = 5
+        let worked = (1...rounds).filter { insertCode(round: $0) }
+        print("Autofill for codes: worked in rounds \(worked) of \(rounds)")
+        XCTAssertEqual(worked.count, rounds, "The code wasn't filled in every time")
+    }
+    func insertCode(round: Int) -> Bool {
+        let n = round == 1 ? "" : "-again\(round)"
         let login = XCUIApplication(bundleIdentifier: "test.login")
         let apps = [login, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
                     XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")]
@@ -421,7 +429,7 @@ final class Walkthrough: XCTestCase {
         login.launch()
         login.textFields["Code"].tap()
         sleep(5)
-        dump("53-offer", apps)
+        dump("53-offer\(n)", apps)
         // iOS offers nothing above the keyboard, because it doesn't know that we have codes. The field's menu has AutoFill.
         var shown: XCUIApplication?
         var chose = false, tapped = false
@@ -444,7 +452,7 @@ final class Walkthrough: XCTestCase {
                 login.textFields["Code"].press(forDuration: 1.2)
             }
             sleep(3)
-            dump("54-codes-\(step)", apps)
+            dump("54-codes-\(step)\(n)", apps)
         }
         if let ours = shown {
             print("Autofill for codes: seen in \(ours)")
@@ -455,11 +463,11 @@ final class Walkthrough: XCTestCase {
             sleep(2)
             search.typeText("yak")
             sleep(3)
-            dump("55-found", apps)
+            dump("55-found\(n)", apps)
             ours.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
             let kind = ours.alerts.buttons["2FA code"]
             XCTAssertTrue(kind.waitForExistence(timeout: 15), "The item's code isn't offered")
-            dump("55-kinds", apps)
+            dump("55-kinds\(n)", apps)
             kind.tap()
         } else {
             print("Autofill for codes: by position")
@@ -469,19 +477,21 @@ final class Walkthrough: XCTestCase {
             }
             for _ in 1...2 { showFace(matching: true) }
             sleep(4)
-            shot("55-unlocked")
+            shot("55-unlocked\(n)")
             tapAt(344) // the second of the three items, after "localhost"
-            shot("55-kinds")
+            shot("55-kinds\(n)")
             // "2FA code". iOS puts the question higher when it leaves room for a keyboard. A tap beside it does nothing.
             // It waits in between, because the second tap could get in the way of the text on a slow simulator.
             for y in [358.0, 486.0] where !login.staticTexts["code length=6"].exists {
                 tapAt(y)
-                shot("55-tapped-\(Int(y))")
+                shot("55-tapped-\(Int(y))\(n)")
                 if login.staticTexts["code length=6"].waitForExistence(timeout: 20) { break }
             }
-            shot("55-chosen")
+            shot("55-chosen\(n)")
         }
-        XCTAssertTrue(login.staticTexts["code length=6"].waitForExistence(timeout: 20), "The code wasn't filled in")
-        dump("56-done", apps)
+        let filled = login.staticTexts["code length=6"].waitForExistence(timeout: 20)
+        print("Autofill for codes: round \(round) \(filled ? "worked" : "FAILED") at \(Date())")
+        dump("56-done\(n)", apps)
+        return filled
     }
 }
