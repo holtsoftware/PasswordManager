@@ -80,8 +80,17 @@ jobs:
           $env:QML_IMPORT_PATH = "$env:KF_PREFIX\lib\qml"
           $env:PM_SCREENSHOTS = (New-Item -ItemType Directory -Force build/screenshots).FullName
           build/bin/pmapp_test.exe -o "$env:PM_SCREENSHOTS/log.txt,txt"
+      - name: Show the passkey test's log
+        if: failure()
+        continue-on-error: true
+        run: |
+          Get-Content build/passkeys-test.txt
+          $p = Start-Process (Get-ChildItem build -Recurse -Filter passwordmanager-passkeys-test.exe).FullName -Wait -PassThru -NoNewWindow
+          "Exit code: $($p.ExitCode)"
       - run: packaging/windows/package.ps1 -Build build -KfPrefix $env:KF_PREFIX
+        if: ${{ !cancelled() }}
       - name: Try the passkey package
+        if: ${{ !cancelled() }}
         continue-on-error: true # GitHub's Windows may be too old for it, and it isn't a desktop version
         run: packaging/windows/try-passkeys.ps1 -Build build
       - uses: actions/upload-artifact@v7

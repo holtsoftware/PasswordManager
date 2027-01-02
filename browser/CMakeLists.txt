@@ -43,7 +43,8 @@ if(BUILD_TESTING)
     if(WIN32)
         qt_add_executable(passwordmanager-passkeys-test windows/tests/system_test.cpp)
         target_link_libraries(passwordmanager-passkeys-test PRIVATE pmpasskeys Qt6::Test)
-        add_test(NAME windows_passkeys COMMAND passwordmanager-passkeys-test)
+        # Its messages don't reach ctest, so they are in a file too.
+        add_test(NAME windows_passkeys COMMAND passwordmanager-passkeys-test -v2 -o ${CMAKE_BINARY_DIR}/passkeys-test.txt,txt -o -,txt)
     endif()
 
     qt_add_executable(passwordmanager-browser-test-server tests/server.cpp)
