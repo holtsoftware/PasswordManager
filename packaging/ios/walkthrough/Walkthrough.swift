@@ -472,7 +472,8 @@ final class Walkthrough: XCTestCase {
             shot("55-unlocked")
             tapAt(344) // the second of the three items, after "localhost"
             shot("55-kinds")
-            tapAt(467)
+            // "2FA code". iOS puts the question higher when it leaves room for a keyboard. A tap beside it does nothing.
+            for y in [358.0, 486.0] where !login.staticTexts["code length=6"].exists { tapAt(y) }
             shot("55-chosen")
         }
         XCTAssertTrue(login.staticTexts["code length=6"].waitForExistence(timeout: 20), "The code wasn't filled in")
