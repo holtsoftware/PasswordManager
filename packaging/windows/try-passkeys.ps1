@@ -51,9 +51,13 @@ function Ask($what) { # a program without a console
 }
 try { $call = [Caller]::Try() } catch { $call = "failed: $_" }
 "Calling it: $call"
+$refused = $call -eq 'lock status 0x00000000 0, unsigned request 0x80090006' # NTE_BAD_SIGNATURE
+# Windows Server answers these with 0x80004001: it has no passkey providers.
 Ask '--state'
 $added = Ask '--add'
 $added
 Ask '--state'
 Ask '--remove'
 Get-AppxPackage holtsoftware.PasswordManager | Remove-AppxPackage
+if (-not $refused) { throw 'The request that Windows did not sign was not refused as it should be' }
+exit 0

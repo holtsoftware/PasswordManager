@@ -43,11 +43,11 @@ void startApp()
 struct Plugin : winrt::implements<Plugin, IPluginAuthenticator> {
     HRESULT STDMETHODCALLTYPE MakeCredential(const WEBAUTHN_PLUGIN_OPERATION_REQUEST* in, WEBAUTHN_PLUGIN_OPERATION_RESPONSE* out) override
     {
-        return answer(true, in, out);
+        return reply(true, in, out);
     }
     HRESULT STDMETHODCALLTYPE GetAssertion(const WEBAUTHN_PLUGIN_OPERATION_REQUEST* in, WEBAUTHN_PLUGIN_OPERATION_RESPONSE* out) override
     {
-        return answer(false, in, out);
+        return reply(false, in, out);
     }
     HRESULT STDMETHODCALLTYPE CancelOperation(const WEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST* in) override
     {
@@ -69,6 +69,14 @@ struct Plugin : winrt::implements<Plugin, IPluginAuthenticator> {
     }
 
 private:
+    // COM can't send an answer without a buffer, not even a refusal: Windows would see a failed call instead of our reason.
+    static HRESULT reply(bool creating, const WEBAUTHN_PLUGIN_OPERATION_REQUEST* in, WEBAUTHN_PLUGIN_OPERATION_RESPONSE* out) noexcept
+    {
+        const HRESULT hr = answer(creating, in, out);
+        if (FAILED(hr) && out)
+            *out = {0, static_cast<BYTE*>(CoTaskMemAlloc(1))};
+        return hr;
+    }
     static HRESULT answer(bool creating, const WEBAUTHN_PLUGIN_OPERATION_REQUEST* in, WEBAUTHN_PLUGIN_OPERATION_RESPONSE* out) noexcept
     try {
         if (!in || !out)

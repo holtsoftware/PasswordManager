@@ -91,7 +91,6 @@ jobs:
         if: ${{ !cancelled() }}
       - name: Try the passkey package
         if: ${{ !cancelled() }}
-        continue-on-error: true # GitHub's Windows may be too old for it, and it isn't a desktop version
         run: packaging/windows/try-passkeys.ps1 -Build build
       - uses: actions/upload-artifact@v7
         if: always()
