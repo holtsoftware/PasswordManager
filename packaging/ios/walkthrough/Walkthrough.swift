@@ -168,22 +168,10 @@ final class Walkthrough: XCTestCase {
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         sleep(2)
     }
+    static var autofillIsOn = false
     // Needs the vault from above, which is why its name comes later in the alphabet.
     func testThenAutofill() throws {
-        app.launch()
-        XCTAssertTrue(element("Unlock").waitForExistence(timeout: 60))
-        // With the password if Face ID couldn't be turned on, so that this is tested either way.
-        let face = element("Unlock with Face ID").waitForExistence(timeout: 10)
-        if face {
-            tap("Unlock with Face ID")
-            sleep(5)
-            showFace(matching: true, until: element("Add"))
-        } else {
-            if !app.keyboards.firstMatch.exists { tapPasswordField(0) }
-            type(password)
-            pressReturn()
-        }
-        XCTAssertTrue(element("Add").waitForExistence(timeout: 60))
+        let face = unlockApp()
         tap("Add")
         sleep(3)
         shot("20-new")
@@ -230,6 +218,8 @@ final class Walkthrough: XCTestCase {
         }
         settingsShot("25-turned-on")
         XCTAssertEqual(ours.value as? String, "1", "Our autofill can't be turned on")
+
+        Walkthrough.autofillIsOn = true
 
         let login = XCUIApplication(bundleIdentifier: "test.login")
         func loginShot(_ name: String) {
@@ -313,6 +303,7 @@ final class Walkthrough: XCTestCase {
 
     // With a website on this computer, in Safari. Needs autofill to be turned on, as above.
     func testThenPasskeys() throws {
+        try XCTSkipUnless(Walkthrough.autofillIsOn, "Autofill couldn't be turned on")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         let apps = [safari, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
                     XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")]
@@ -371,23 +362,32 @@ final class Walkthrough: XCTestCase {
         shot("45-in-the-app")
     }
 
-    func unlockApp() {
+    // With the password if Face ID couldn't be turned on, so that this is tested either way. Returns which one it was.
+    @discardableResult func unlockApp() -> Bool {
         app.terminate()
         app.launch()
         XCTAssertTrue(element("Unlock").waitForExistence(timeout: 60))
-        if element("Unlock with Face ID").waitForExistence(timeout: 10) {
-            tap("Unlock with Face ID")
-            sleep(5)
-            showFace(matching: true, until: element("Add"))
+        let face = element("Unlock with Face ID").waitForExistence(timeout: 10)
+        if face {
+            // A slow simulator can take too long to show Face ID. It then has to be asked for again.
+            for attempt in 1...4 where !element("Add").exists {
+                print("Unlocking with Face ID, attempt \(attempt)")
+                let button = element("Unlock with Face ID")
+                if button.exists && button.isEnabled { tap("Unlock with Face ID") }
+                sleep(5)
+                showFace(matching: true, until: element("Add"))
+            }
         } else {
             if !app.keyboards.firstMatch.exists { tapPasswordField(0) }
             type(password)
             pressReturn()
         }
-        XCTAssertTrue(element("Add").waitForExistence(timeout: 60))
+        XCTAssertTrue(element("Add").waitForExistence(timeout: 60), "The vault stays locked")
+        return face
     }
 
     func testThenTwoFactor() throws {
+        try XCTSkipUnless(Walkthrough.autofillIsOn, "Autofill couldn't be turned on")
         unlockApp()
         tap("Add")
         sleep(3)
