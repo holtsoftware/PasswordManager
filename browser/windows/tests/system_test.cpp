@@ -68,6 +68,8 @@ private Q_SLOTS:
             {5, QCborArray{credential("one"), credential("two")}}, {7, QCborMap{{u"rk"_s, true}, {u"uv"_s, true}}}}).toCbor();
         PasskeyAsk ask;
         HRESULT hr = readRequest(true, create, ask);
+        if (hr == E_NOTIMPL) // Windows Server has the functions, but they do nothing
+            QSKIP("This Windows has no passkey providers");
         if (FAILED(hr)) // the command's number may have to come first
             qInfo("Without the command: 0x%08lx, with it: 0x%08lx", static_cast<unsigned long>(hr), static_cast<unsigned long>(readRequest(true, '\x01' + create, ask)));
         QCOMPARE(hr, S_OK);
