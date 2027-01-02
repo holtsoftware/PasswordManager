@@ -43,6 +43,7 @@ public:
 
     QList<Login> find(const QString& url) const; // strict, for a website or the website of an app
     QList<Login> search(const QString& text) const;
+    QList<Login> all() const; // by title
     std::optional<Values> values(const QString& ref) const;
 
     // The user must have unlocked the vaults for this request, as the answers say that it was checked who they are.

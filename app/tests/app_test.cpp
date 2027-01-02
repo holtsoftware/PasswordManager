@@ -766,7 +766,7 @@ private Q_SLOTS:
         QVERIFY(!secretKey.isEmpty() && !sealed.isEmpty());
         QVERIFY(f.search(u"giraffe"_s).isEmpty() && !f.values(ref)); // locked
         QCOMPARE(f.unlock(u"wrong password"_s, secretKey), PM_ERR_WRONG_CREDENTIALS);
-        QVERIFY(f.search(u"giraffe"_s).isEmpty());
+        QVERIFY(f.search(u"giraffe"_s).isEmpty() && f.all().isEmpty());
         QCOMPARE(f.unlock(password, secretKey), PM_OK); // though the app has it open
         QCOMPARE(c->status(), VaultController::Unlocked);
 
@@ -775,6 +775,9 @@ private Q_SLOTS:
         QCOMPARE(found[0].title + found[0].username + found[0].vaultName, u"GiraffeeveHome"_s);
         QVERIFY(f.find(u"https://giraffe.example.evil.test"_s).isEmpty() && f.find({}).isEmpty());
         QCOMPARE(f.search(u"giraf"_s).size(), 1);
+        const auto all = f.all();
+        QVERIFY(std::ranges::any_of(all, [&](const FillVaults::Login& l) { return l.ref == f.search(u"giraf"_s)[0].ref; }));
+        QVERIFY(std::ranges::is_sorted(all, [](const auto& a, const auto& b) { return a.title.compare(b.title, Qt::CaseInsensitive) < 0; }));
         const auto values = f.values(found[0].ref);
         QVERIFY(values);
         QCOMPARE(values->username + values->password, u"evelong neck"_s);

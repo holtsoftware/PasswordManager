@@ -410,7 +410,6 @@ final class Walkthrough: XCTestCase {
 
         let login = XCUIApplication(bundleIdentifier: "test.login")
         let apps = [login, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
-                    XCUIApplication(bundleIdentifier: "com.apple.SafariViewService"),
                     XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")]
         login.terminate()
         login.launch()
@@ -465,11 +464,7 @@ final class Walkthrough: XCTestCase {
             for _ in 1...2 { showFace(matching: true) }
             sleep(4)
             shot("55-unlocked")
-            tapAt(153)
-            login.textFields["Code"].typeText("yak") // goes to wherever the cursor really is
-            sleep(3)
-            shot("55-found")
-            tapAt(225)
+            tapAt(344) // the second of the three items, after "localhost"
             shot("55-kinds")
             tapAt(467)
             shot("55-chosen")

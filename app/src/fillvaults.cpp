@@ -146,6 +146,21 @@ QList<FillVaults::Login> FillVaults::find(const QString& url) const
     return logins;
 }
 
+QList<FillVaults::Login> FillVaults::all() const
+{
+    QList<std::pair<int, Login>> found;
+    for (const Known& k : vaults_) {
+        List list;
+        if (k.vault && pm_vault_list(k.vault.get(), out(list)) == PM_OK)
+            addAll(found, k.data, k.name, list.get());
+    }
+    std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return a.second.title.compare(b.second.title, Qt::CaseInsensitive) < 0; });
+    QList<Login> logins;
+    for (const auto& f : std::as_const(found))
+        logins << f.second;
+    return logins;
+}
+
 QList<FillVaults::Login> FillVaults::search(const QString& text) const
 {
     QList<std::pair<int, Login>> found;

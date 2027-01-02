@@ -257,10 +257,11 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
 {
     const QString text = QString::fromNSString(wanted).trimmed(), url = _url;
     const auto ask = _ask;
+    const bool everything = _wanted == Wanted::Text && text.isEmpty(); // nothing tells what it is for
     const bool passkeys = _wanted == Wanted::Login && !_ask.site.isEmpty() && text.isEmpty();
     [self work:^(FillVaults* vaults) {
         const auto keys = passkeys ? vaults->findPasskeys(ask) : QList<FillVaults::Login>();
-        const auto found = keys + (text.isEmpty() ? vaults->find(url) : vaults->search(text));
+        const auto found = keys + (everything ? vaults->all() : text.isEmpty() ? vaults->find(url) : vaults->search(text));
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_passkeys = static_cast<int>(keys.size());
             self->_logins = found;
@@ -312,8 +313,10 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
         return nil;
     if (_wanted == Wanted::NewPasskey)
         return (u"Where should the passkey for "_s + _ask.site + (_ask.userName.isEmpty() ? QString() : u" ("_s + _ask.userName + u')') + u" be saved?"_s).toNSString();
+    if (_passkeys > 0)
+        return (u"For "_s + _ask.site).toNSString();
     if (_wanted == Wanted::Text)
-        return @"Search for the item to insert something from. Only continue if you trust this app or website.";
+        return @"Choose the item to insert something from. Only continue if you trust this app or website.";
     if (_url.isEmpty())
         return _wanted == Wanted::Code ? @"Search for the login that has the code. Only continue if you trust this app." : @"Search for the login to fill in. Only continue if you trust this app.";
     return _logins.isEmpty() ? @"There is no login for this website. Search for another one only if you trust it." : @"For this website";
