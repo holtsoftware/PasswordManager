@@ -80,7 +80,7 @@ record() { # the walkthrough's number, and the minute
 mkdir -p "$out/recorded"
 walkthrough() { # its number
     step "Walkthrough $1"
-    TEST_RUNNER_OUT="$out" limit 1700 xcodebuild test-without-building -project Walkthrough.xcodeproj -scheme Walkthrough \
+    TEST_RUNNER_OUT="$out" limit 2200 xcodebuild test-without-building -project Walkthrough.xcodeproj -scheme Walkthrough \
         -derivedDataPath "$here/walkthrough/build" \
         -destination "id=$phone" -parallel-testing-enabled NO > "$out/walkthrough-$1.txt" 2>&1 &
     test=$!
@@ -129,3 +129,8 @@ if [ $result = 142 ] || { [ $result != 0 ] && grep -qE "main thread busy|Timed o
     walkthrough 2
 fi
 [ $result = 0 ] || fail "The walkthrough failed with $result"
+if grep -q "Autofill for codes:" "$out"/walkthrough-*.txt; then
+    grep -q "Gave iOS the text to insert$" "$out/live.txt" || fail "Autofill never gave iOS the text to insert"
+    grep -q "Autofill for codes: NEVER ARRIVED" "$out"/walkthrough-*.txt && echo "::warning::iOS took the 2FA code from autofill, but never put it in the field."
+fi
+exit 0

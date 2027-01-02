@@ -6,6 +6,7 @@
 
 #include <QFile>
 #include <memory>
+#include <vector>
 
 #import <AuthenticationServices/AuthenticationServices.h>
 #import <UIKit/UIKit.h>
@@ -31,6 +32,8 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
     QString _url;
     QByteArray _sealed;
     QList<FillVaults::Login> _logins;
+    std::vector<std::pair<NSString*, QString FillVaults::Values::*>> _values; // of the chosen item, if the list shows those instead
+    QString _chosen;
     int _passkeys; // how many of them, at the start, are there for their passkey
     bool _unlocked, _busy, _asked;
     UILabel* _message;
@@ -277,7 +280,10 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
     return NO;
 }
 
-- (NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _logins.size() + [self firstLogin]; }
+- (NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section
+{
+    return _values.empty() ? _logins.size() + [self firstLogin] : static_cast<NSInteger>(_values.size()) + 1; // the last one goes back
+}
 // For a new passkey, the first row is for a new item.
 - (NSInteger)firstLogin { return _wanted == Wanted::NewPasskey ? 1 : 0; }
 // In a view of our own, because iOS cuts off a plain title after one line.
@@ -309,6 +315,8 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
 }
 - (NSString*)hint
 {
+    if (!_values.empty())
+        return @"What should be inserted?";
     if (_search.text.length > 0)
         return nil;
     if (_wanted == Wanted::NewPasskey)
@@ -326,7 +334,10 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
     UITableViewCell* cell = [table dequeueReusableCellWithIdentifier:@"login"]
         ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"login"];
     const NSInteger row = path.row - [self firstLogin];
-    if (row < 0) {
+    if (!_values.empty()) {
+        cell.textLabel.text = row < static_cast<NSInteger>(_values.size()) ? _values[row].first : @"Choose another item";
+        cell.detailTextLabel.text = nil;
+    } else if (row < 0) {
         cell.textLabel.text = @"New item";
         cell.detailTextLabel.text = nil;
     } else if (row < _logins.size()) {
@@ -340,7 +351,14 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
 {
     [table deselectRowAtIndexPath:path animated:YES];
     const NSInteger row = path.row - [self firstLogin];
-    if (_busy || row >= _logins.size())
+    if (_busy)
+        return;
+    if (!_values.empty()) {
+        if (row >= static_cast<NSInteger>(_values.size()))
+            return [self showValues:{} of:QString()];
+        return [self insert:_values[row].second from:_chosen];
+    }
+    if (row >= _logins.size())
         return;
     _busy = true;
     const QString ref = row < 0 ? QString() : _logins[row].ref;
@@ -432,46 +450,55 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
     }];
 }
 
-// Asks which of the item's values to insert.
+// Asks which of the item's values to insert, in the list.
 - (void)chooseTextFrom:(const QString&)chosen
 {
     const QString ref = chosen;
     [self.view endEditing:YES];
     [self work:^(FillVaults* vaults) {
         const auto values = vaults->values(ref);
-        const bool username = values && !values->username.isEmpty(), password = values && !values->password.isEmpty(), code = values && !values->otp.isEmpty();
+        std::vector<std::pair<NSString*, QString FillVaults::Values::*>> found;
+        if (values && !values->username.isEmpty())
+            found.emplace_back(@"Username", &FillVaults::Values::username);
+        if (values && !values->password.isEmpty())
+            found.emplace_back(@"Password", &FillVaults::Values::password);
+        if (values && !values->otp.isEmpty())
+            found.emplace_back(@"2FA code", &FillVaults::Values::otp);
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_busy = false;
-            if (!username && !password && !code)
+            if (found.empty())
                 return [self say:@"This item has nothing to insert."];
-            UIAlertController* const choice = [UIAlertController alertControllerWithTitle:@"What should be inserted?" message:nil preferredStyle:UIAlertControllerStyleAlert];
-            void (^add)(NSString*, QString FillVaults::Values::*) = ^(NSString* title, QString FillVaults::Values::* value) {
-                [choice addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self insert:value from:ref]; }]];
-            };
-            if (username)
-                add(@"Username", &FillVaults::Values::username);
-            if (password)
-                add(@"Password", &FillVaults::Values::password);
-            if (code)
-                add(@"2FA code", &FillVaults::Values::otp);
-            [choice addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:choice animated:YES completion:nil];
+            [self showValues:found of:ref];
         });
     }];
 }
 
+// Without values, it shows the items again.
+- (void)showValues:(const std::vector<std::pair<NSString*, QString FillVaults::Values::*>>&)values of:(const QString&)ref
+{
+    _values = values;
+    _chosen = ref;
+    _search.hidden = !values.empty();
+    [_table reloadData];
+}
+
 // Reads it again, because a 2FA code may have changed in the meantime.
+// In the simulator, iOS often says that it took the text, but never puts it in the field. Asking in an alert or in the list,
+// and waiting a second, made no clear difference.
 - (void)insert:(QString FillVaults::Values::*)value from:(const QString&)chosen
 {
     const QString ref = chosen;
+    _busy = true; // it can only be given once
     [self work:^(FillVaults* vaults) {
         const auto values = vaults->values(ref);
         NSString* const text = values && !((*values).*value).isEmpty() ? ((*values).*value).toNSString() : nil;
         if (text)
             vaults->lock();
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!text)
+            if (!text) {
+                self->_busy = false;
                 return [self say:@"This can't be inserted."];
+            }
             if (@available(iOS 18.0, *))
                 [self.extensionContext completeRequestWithTextToInsert:text completionHandler:^(BOOL expired) {
                     NSLog(@"Gave iOS the text to insert%s", expired ? ", but it had already stopped waiting" : "");
