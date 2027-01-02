@@ -293,6 +293,10 @@ final class Walkthrough: XCTestCase {
             try? a.debugDescription.write(toFile: "\(out)/\(name)-\(i).txt", atomically: true, encoding: .utf8)
         }
     }
+    // The program that iOS shows our autofill in. That isn't always the one that asks for it.
+    func host(among apps: [XCUIApplication]) -> XCUIApplication? {
+        apps.first { $0.navigationBars["Password Manager"].exists }
+    }
     // Opens our autofill with Face ID or the password.
     func unlockAutofill(in host: XCUIApplication, until ready: XCUIElement) {
         let field = host.secureTextFields["Master password"]
@@ -327,36 +331,37 @@ final class Walkthrough: XCTestCase {
         func result(_ text: String) -> XCUIElement {
             safari.webViews.staticTexts.matching(NSPredicate(format: "label ==[c] %@", text)).firstMatch
         }
-        // Through iOS's own windows, until ours is there.
-        func through(_ name: String, _ buttons: [String], until ready: XCUIElement) {
-            let ours = safari.navigationBars["Password Manager"]
-            for step in 1...6 where !ours.exists && !ready.exists {
+        // Through iOS's own windows, until ours is there and has a row with this text. Taps that.
+        func choose(_ row: String, _ name: String, _ buttons: [String]) {
+            var shown: XCUIApplication?
+            for step in 1...6 {
                 sleep(4)
                 dump("\(name)-\(step)", apps)
-                if ours.exists { break }
+                shown = host(among: apps)
+                if shown != nil { break }
                 if let b = systemElement(buttons, in: apps) {
                     print("iOS's window: tapping '\(b.label)'")
                     b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 }
             }
-            sleep(2)
-            unlockAutofill(in: safari, until: ready)
+            guard let ours = shown else { return XCTFail("Our window isn't there (\(name))") }
+            let found = ours.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch
+            unlockAutofill(in: ours, until: found)
             dump("\(name)-ours", apps)
-            XCTAssertTrue(ready.exists, "Our window isn't there, or stays locked (\(name))")
+            XCTAssertTrue(found.exists, "Our window stays locked, or doesn't have '\(row)' (\(name))")
+            found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         register.tap()
-        let fresh = safari.staticTexts["New item"]
-        through("41-register", ["Continue", "Password Manager", "Save Passkey", "Create Passkey"], until: fresh)
-        fresh.tap()
-        XCTAssertTrue(result("passkey registered").waitForExistence(timeout: 30), "The website got no passkey")
+        choose("New item", "41-register", ["Continue"])
+        let registered = result("passkey registered").waitForExistence(timeout: 30)
         dump("42-registered", apps)
+        XCTAssertTrue(registered, "The website got no passkey")
 
         safari.webViews.buttons["Use passkey"].tap()
-        let key = safari.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Passkey · eve'")).firstMatch
-        through("43-sign-in", ["Password Manager", "Other Sign In Options", "Other Sign-In Options", "Other Options", "Continue"], until: key)
-        key.tap()
-        XCTAssertTrue(result("passkey works").waitForExistence(timeout: 30), "The website didn't accept the passkey")
+        choose("Passkey · eve", "43-sign-in", ["Password Manager", "Continue", "Other Options", "Other Sign In Options", "Other Sign-In Options"])
+        let works = result("passkey works").waitForExistence(timeout: 30)
         dump("44-signed-in", apps)
+        XCTAssertTrue(works, "The website didn't accept the passkey")
 
         // The app has to get it from autofill's own copy.
         unlockApp()
@@ -403,33 +408,45 @@ final class Walkthrough: XCTestCase {
         shot("52-saved")
 
         let login = XCUIApplication(bundleIdentifier: "test.login")
-        let apps = [login, XCUIApplication(bundleIdentifier: "com.apple.springboard")]
+        let apps = [login, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+                    XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")]
         login.terminate()
         login.launch()
         login.textFields["Code"].tap()
         sleep(5)
         dump("53-offer", apps)
-        let search = login.searchFields.firstMatch
         // iOS offers nothing above the keyboard, because it doesn't know that we have codes. The field's menu has AutoFill.
-        for step in 1...8 where !login.navigationBars["Password Manager"].exists {
+        var shown: XCUIApplication?
+        var chose = false
+        for step in 1...8 {
+            shown = host(among: apps)
+            if shown != nil { break }
             if let b = systemElement(["Password Manager", "Passwords", "AutoFill"], in: [login]) {
                 print("iOS's window: tapping '\(b.label)'")
+                chose = b.label == "Passwords"
                 b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else if chose { // iOS asks which app to use, in a window that belongs to none of these programs
+                print("iOS's window: tapping where it has our app")
+                chose = false
+                login.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.456)).tap()
+                sleep(4)
             } else {
                 login.textFields["Code"].press(forDuration: 1.2)
             }
             sleep(3)
             dump("54-codes-\(step)", apps)
         }
-        unlockAutofill(in: login, until: search)
-        XCTAssertTrue(search.exists, "Autofill for codes isn't there, or stays locked")
+        guard let ours = shown else { return XCTFail("Autofill for codes isn't there") }
+        let search = ours.searchFields.firstMatch
+        unlockAutofill(in: ours, until: search)
+        XCTAssertTrue(search.exists, "Autofill for codes stays locked")
         search.tap()
         sleep(2)
         search.typeText("yak")
         sleep(3)
         dump("55-found", apps)
-        login.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
-        let kind = login.alerts.buttons["2FA code"]
+        ours.staticTexts.matching(NSPredicate(format: "label ==[c] 'yak'")).firstMatch.tap()
+        let kind = ours.alerts.buttons["2FA code"]
         XCTAssertTrue(kind.waitForExistence(timeout: 15), "The item's code isn't offered")
         dump("55-kinds", apps)
         kind.tap()
