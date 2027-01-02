@@ -18,9 +18,11 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:fullBackupOnly="false">
+        <!-- For a change that isn't in configChanges, Android makes the window again, and Qt then starts the whole app again:
+             unsaved changes would be lost. Or it stays blank, if that happens while it starts. assetsPaths is a new theme. -->
         <activity
             android:name="org.qtproject.qt.android.bindings.QtActivity"
-            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density|touchscreen|colorMode|fontWeightAdjustment|grammaticalGender|assetsPaths"
             android:label="Password Manager"
             android:launchMode="singleTop"
             android:screenOrientation="unspecified"

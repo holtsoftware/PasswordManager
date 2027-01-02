@@ -473,7 +473,9 @@ QByteArray toQt(NSData* data) { return data ? QByteArray::fromNSData(data) : QBy
             if (!text)
                 return [self say:@"This can't be inserted."];
             if (@available(iOS 18.0, *))
-                [self.extensionContext completeRequestWithTextToInsert:text completionHandler:nil];
+                [self.extensionContext completeRequestWithTextToInsert:text completionHandler:^(BOOL expired) {
+                    NSLog(@"Gave iOS the text to insert%s", expired ? ", but it had already stopped waiting" : "");
+                }];
         });
     }];
 }

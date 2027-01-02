@@ -57,6 +57,19 @@ adb shell input text eve
 adb shell input keyevent BACK # closes the keyboard; the app has already suggested a password
 sleep 2
 shot new-entry-filled
+# A new theme for the phone must not start the app again, because that would lose what was typed.
+before=$(adb shell pidof $app)
+bar=$(adb shell cmd overlay list | tr -d '\r' | sed -n 's/^\[x\] \(com.android.internal.systemui.navbar\..*\)/\1/p' | head -1)
+other=com.android.internal.systemui.navbar.gestural
+[ "$bar" = "$other" ] && other=com.android.internal.systemui.navbar.threebutton
+echo "Changing the theme from '$bar' to '$other' and back"
+adb shell cmd overlay enable-exclusive --category "$other" || failed=1
+sleep 5
+shot new-theme
+if [ -n "$bar" ]; then adb shell cmd overlay enable-exclusive --category "$bar"; else adb shell cmd overlay disable "$other"; fi || failed=1
+sleep 5
+[ "$before" = "$(adb shell pidof $app)" ] || { echo "A new theme started the app again"; failed=1; }
+adb logcat -d | grep -E "relaunch.*$app" | cut -c1-200 | tail -3
 $ui Save || failed=1
 sleep 3
 shot saved
