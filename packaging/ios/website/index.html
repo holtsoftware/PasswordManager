@@ -1,0 +1,51 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Test site</title>
+<style>button { font-size: 24px; margin: 12px; display: block }</style>
+<h1>Test site</h1>
+<button onclick="run(register)">Register</button>
+<button onclick="run(signIn)">Use passkey</button>
+<button onclick="run(again)">Register twice</button>
+<p id="result">nothing yet</p>
+<script>
+// Registers a passkey and checks a signature made with it, as a website's server would.
+const say = text => document.getElementById("result").textContent = text;
+const run = f => f().then(say, e => say("failed: " + e.name));
+const random = () => crypto.getRandomValues(new Uint8Array(32));
+let id, key;
+const options = exclude => ({ publicKey: {
+    rp: { id: "localhost", name: "Test site" }, user: { id: new Uint8Array([5]), name: "eve", displayName: "Eve" },
+    challenge: random(), pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: exclude,
+    authenticatorSelection: { residentKey: "required", userVerification: "required" } } });
+async function register() {
+    const made = await navigator.credentials.create(options([]));
+    id = made.rawId;
+    key = await crypto.subtle.importKey("spki", made.response.getPublicKey(), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return "passkey registered";
+}
+async function again() {
+    await navigator.credentials.create(options([{ type: "public-key", id }]));
+    return "registered twice";
+}
+// From DER to two plain numbers of 32 bytes, which is what the browser can check.
+function plain(der) {
+    const out = new Uint8Array(64);
+    for (let at = 2, i = 0; i < 2; ++i) {
+        const number = der.slice(at + 2, at + 2 + der[at + 1]), digits = number[0] === 0 ? number.slice(1) : number;
+        out.set(digits, 32 * (i + 1) - digits.length);
+        at += 2 + der[at + 1];
+    }
+    return out;
+}
+async function signIn() {
+    const challenge = random();
+    const got = await navigator.credentials.get({ publicKey: { rpId: "localhost", challenge, userVerification: "required" } });
+    const r = got.response, data = new Uint8Array(r.authenticatorData), client = new Uint8Array(r.clientDataJSON);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", client));
+    const signed = new Uint8Array([...data, ...hash]);
+    const good = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, plain(new Uint8Array(r.signature)), signed);
+    const sent = atob(JSON.parse(new TextDecoder().decode(client)).challenge.replaceAll("-", "+").replaceAll("_", "/"));
+    const same = challenge.every((b, i) => sent.charCodeAt(i) === b);
+    return good && same && (data[32] & 5) === 5 && new Uint8Array(r.userHandle)[0] === 5 ? "passkey works" : "bad signature";
+}
+</script>

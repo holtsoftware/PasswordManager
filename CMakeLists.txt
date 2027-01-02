@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.28)
+project(PasswordManager VERSION 0.1.0 LANGUAGES C CXX)
+
+option(PM_BUILD_APP "Build the Kirigami app" ON)
+include(CTest)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF) # we don't use modules, and preparing them breaks the Android build
+set(CMAKE_CXX_MODULE_STD OFF)
+set(CMAKE_C_STANDARD 11)
+
+add_library(pm_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(pm_warnings INTERFACE /W4 /WX /utf-8)
+else()
+    target_compile_options(pm_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+if(WIN32) # DLLs have to be next to the programs that use them
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+endif()
+
+find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
+add_subdirectory(core)
+if(PM_BUILD_APP)
+    find_package(ECM 6.0 REQUIRED NO_MODULE)
+    list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+    include(KDEInstallDirs)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Concurrent Core Gui Network NetworkAuth Qml Quick QuickControls2)
+    if(NOT ANDROID AND NOT IOS)
+        find_package(Qt6 6.8 REQUIRED COMPONENTS PrintSupport Widgets)
+    endif()
+    find_package(KF6Kirigami 6.0 REQUIRED)
+    if(WIN32 OR ANDROID OR IOS)
+        find_package(KF6BreezeIcons 6.0 REQUIRED)
+    else()
+        find_package(Qt6 6.8 REQUIRED COMPONENTS DBus)
+        find_package(PolkitQt6-1 REQUIRED)
+        find_package(Qt6Keychain REQUIRED)
+    endif()
+    qt_standard_project_setup(REQUIRES 6.8)
+    add_subdirectory(app)
+    if(NOT ANDROID AND NOT IOS) # browsers there can't start programs; autofill does the job
+        add_subdirectory(browser)
+    endif()
+endif()

@@ -1,0 +1,319 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates git cmake ninja-build pkg-config libssl-dev catch2 nlohmann-json3-dev \
+            extra-cmake-modules qt6-base-dev qt6-declarative-dev libkirigami-dev \
+            libpolkit-qt6-1-dev qtkeychain-qt6-dev qt6-networkauth-dev qml6-module-org-kde-kirigami qml6-module-org-kde-desktop \
+            qml6-module-qtquick-dialogs qml6-module-qtcore
+      - uses: actions/checkout@v7 # older versions can't read SHA-256 repositories
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+  windows:
+    runs-on: windows-latest
+    env:
+      KF_VERSION: v6.24.0 # as in Ubuntu 26.04
+      KF_PREFIX: ${{ github.workspace }}\kf
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          arch: win64_msvc2022_64
+          modules: qtnetworkauth qtshadertools
+          cache: true
+      - uses: actions/cache/restore@v6
+        id: kf
+        with:
+          path: kf
+          key: kf-icons-${{ env.KF_VERSION }}-qt6.10.2
+      - name: Build Kirigami
+        if: steps.kf.outputs.cache-hit != 'true'
+        run: |
+          foreach ($name in 'extra-cmake-modules', 'breeze-icons', 'kirigami') {
+            git clone --depth 1 --branch $env:KF_VERSION https://github.com/KDE/$name "$env:RUNNER_TEMP/$name"
+            if ($LASTEXITCODE) { exit 1 }
+            if ($name -eq 'breeze-icons') {
+              # Skip making dark versions, which fails on Windows. The library doesn't contain them.
+              $list = "$env:RUNNER_TEMP/$name/icons/CMakeLists.txt"
+              (Get-Content $list) -notmatch 'COMMAND .*(generate-symbolic-dark>|dark\.dummy)' | Set-Content $list
+            }
+            cmake -S "$env:RUNNER_TEMP/$name" -B "$env:RUNNER_TEMP/$name-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DWITH_ICON_GENERATION=OFF -DSKIP_INSTALL_ICONS=ON "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX" "-DCMAKE_INSTALL_PREFIX=$env:KF_PREFIX"
+            if ($LASTEXITCODE) { exit 1 }
+            cmake --build "$env:RUNNER_TEMP/$name-build" --target install
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - uses: actions/cache/save@v6
+        if: steps.kf.outputs.cache-hit != 'true'
+        with:
+          path: kf
+          key: ${{ steps.kf.outputs.cache-primary-key }}
+      - run: vcpkg install openssl:x64-windows catch2:x64-windows nlohmann-json:x64-windows
+      - run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX"
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+      - run: cmake --build build -- -k 0 # report all errors
+      - name: Test
+        run: |
+          $env:PATH = "$env:KF_PREFIX\bin;$env:PATH"
+          $env:QML_IMPORT_PATH = "$env:KF_PREFIX\lib\qml"
+          ctest --test-dir build --output-on-failure
+      - name: Take screenshots # with real windows, unlike the tests
+        if: always()
+        continue-on-error: true
+        run: |
+          $env:PATH = "$env:KF_PREFIX\bin;$env:PATH"
+          $env:QML_IMPORT_PATH = "$env:KF_PREFIX\lib\qml"
+          $env:PM_SCREENSHOTS = (New-Item -ItemType Directory -Force build/screenshots).FullName
+          build/bin/pmapp_test.exe -o "$env:PM_SCREENSHOTS/log.txt,txt"
+      - name: Show the passkey test's log
+        if: failure()
+        continue-on-error: true
+        run: |
+          Get-Content build/passkeys-test.txt
+          $p = Start-Process (Get-ChildItem build -Recurse -Filter passwordmanager-passkeys-test.exe).FullName -Wait -PassThru -NoNewWindow
+          "Exit code: $($p.ExitCode)"
+      - run: packaging/windows/package.ps1 -Build build -KfPrefix $env:KF_PREFIX
+        if: ${{ !cancelled() }}
+      - name: Try the passkey package
+        if: ${{ !cancelled() }}
+        run: packaging/windows/try-passkeys.ps1 -Build build
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-screenshots
+          path: build/screenshots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: build/PasswordManager-*-setup.exe
+  android: # the core library only, so far
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_API: 28 # Android 9, the oldest that Qt 6.10 supports
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Install libraries
+        run: |
+          for t in x64-android arm64-android; do
+            "$VCPKG_INSTALLATION_ROOT/vcpkg" install openssl:$t catch2:$t nlohmann-json:$t
+          done
+      - name: Build
+        run: |
+          build() { # architecture, vcpkg triplet
+            cmake -S . -B build-$1 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPM_BUILD_APP=OFF \
+              -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=$2 \
+              -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=$1 -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared
+            cmake --build build-$1 -- -k 0 # report all errors
+          }
+          build x86_64 x64-android # for the emulator
+          build arm64-v8a arm64-android # for phones
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test in the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          script: packaging/android/test-core.sh build-x86_64 "$ANDROID_NDK_HOME" x86_64-linux-android
+  android-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, qt: android_x86_64, vcpkg: x64-android, screenshots: 'ON' } # for the emulator
+          - { arch: arm64, qt: android_arm64_v8a, vcpkg: arm64-android, screenshots: 'OFF' } # for phones
+    name: android-app-${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    env:
+      KF_VERSION: v6.24.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build libgl-dev
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: packaging/android/test-java.sh
+      - name: Install Qt for this machine
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          modules: qtshadertools
+          dir: ${{ github.workspace }}/qt-host
+          cache: true
+      - run: echo "QT_HOST=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - name: Install Qt for Android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          host: all_os
+          target: android
+          arch: ${{ matrix.qt }}
+          modules: qtnetworkauth qtshadertools
+          dir: ${{ github.workspace }}/qt-android
+          cache: true
+      - run: echo "QT_ANDROID=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v6
+        id: kf
+        with:
+          path: kf
+          key: kf-android-${{ matrix.arch }}-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/android/build-kf.sh') }}
+      - name: Build Kirigami
+        if: steps.kf.outputs.cache-hit != 'true'
+        run: packaging/android/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"
+      - uses: actions/cache/save@v6
+        if: steps.kf.outputs.cache-hit != 'true'
+        with:
+          path: kf
+          key: ${{ steps.kf.outputs.cache-primary-key }}
+      - uses: actions/cache@v6
+        id: openssl
+        with:
+          path: openssl
+          key: openssl-android-${{ matrix.arch }}-${{ hashFiles('packaging/android/build-openssl.sh') }}
+      - name: Build OpenSSL
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: packaging/android/build-openssl.sh ${{ matrix.arch }} "$GITHUB_WORKSPACE/openssl" "$RUNNER_TEMP/openssl"
+      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install nlohmann-json:${{ matrix.vcpkg }}
+      - name: Build the app
+        run: |
+          libs="$PWD/openssl;$VCPKG_INSTALLATION_ROOT/installed/${{ matrix.vcpkg }}"
+          "$QT_ANDROID/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DQT_HOST_PATH="$QT_HOST" -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DPM_ALLOW_SCREENSHOTS=${{ matrix.screenshots }} -DPM_ANDROID_OPENSSL="$PWD/openssl/lib" -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" \
+            -DECM_DIR="$PWD/kf/share/ECM/cmake" "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
+          cmake --build build --target apk -- -k 0
+          find build -name '*.apk'
+          # Android only installs signed apps. This key is made for each build and thrown away; releases need a real one.
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testing -alias test -keyalg RSA -keysize 2048 -dname CN=Test
+          "$tools/zipalign" -f -p 4 "$(find build -name '*.apk' | head -1)" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testing --out passwordmanager-${{ matrix.arch }}.apk "$RUNNER_TEMP/aligned.apk"
+      - name: Allow the emulator to use KVM
+        if: matrix.arch == 'x86_64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: packaging/android/build-test-app.sh login-app "$PWD/login-test.apk" && packaging/android/build-test-app.sh passkey-app "$PWD/passkey-test.apk"
+        if: matrix.arch == 'x86_64'
+      - name: Start it in the emulator
+        if: matrix.arch == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          profile: pixel_6
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            packaging/android/try-app.sh passwordmanager-x86_64.apk android-screenshots login-test.apk
+            packaging/android/try-fingerprint.sh android-screenshots
+            packaging/android/try-passkeys.sh android-screenshots passkey-test.apk
+            packaging/android/try-folder.sh android-screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.arch == 'x86_64' && 'android-emulator' || 'android-phone' }}
+          path: |
+            android-screenshots
+            passwordmanager-${{ matrix.arch }}.apk
+          if-no-files-found: ignore
+  ios: # the core library only, so far
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install ninja
+      - name: Install libraries
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$RUNNER_TEMP/vcpkg/vcpkg" install openssl:arm64-ios-simulator catch2:arm64-ios-simulator nlohmann-json:arm64-ios-simulator
+      - run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPM_BUILD_APP=OFF
+          -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_MACOSX_BUNDLE=OFF
+          -DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=arm64-ios-simulator
+      - run: cmake --build build -- -k 0
+      - run: packaging/ios/test-core.sh build
+  ios-app:
+    runs-on: macos-15-intel # Qt's libraries for the simulator are for Intel only
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1 # it takes minutes
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+      KF_VERSION: v6.24.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install ninja xcodegen
+      - name: Install Qt for this machine
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          modules: qtshadertools
+          dir: ${{ github.workspace }}/qt-host
+          cache: true
+      - run: echo "QT_HOST=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - name: Install Qt for iOS
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.2
+          target: ios
+          modules: qtnetworkauth qtshadertools
+          dir: ${{ github.workspace }}/qt-ios
+          cache: true
+      - run: echo "QT_IOS=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v6
+        id: kf
+        with:
+          path: kf
+          key: kf-ios-${{ runner.arch }}-${{ env.KF_VERSION }}-qt6.10.2-${{ hashFiles('packaging/ios/build-kf.sh') }}
+      - name: Build Kirigami
+        if: steps.kf.outputs.cache-hit != 'true'
+        run: packaging/ios/build-kf.sh "$KF_VERSION" "$GITHUB_WORKSPACE/kf" "$RUNNER_TEMP/kf"
+      - uses: actions/cache/save@v6
+        if: steps.kf.outputs.cache-hit != 'true'
+        with:
+          path: kf
+          key: ${{ steps.kf.outputs.cache-primary-key }}
+      - name: Install libraries
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$RUNNER_TEMP/vcpkg/vcpkg" install openssl:x64-ios nlohmann-json:x64-ios
+      - name: Build the app
+        run: |
+          libs="$RUNNER_TEMP/vcpkg/installed/x64-ios"
+          "$QT_IOS/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DQT_HOST_PATH="$QT_HOST" -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DPM_QML_IMPORT_PATH="$PWD/kf/lib/qml" -DQML_IMPORT_PATH="$PWD/kf/lib/qml" -DECM_DIR="$PWD/kf/share/ECM/cmake" \
+            "-DCMAKE_FIND_ROOT_PATH=$PWD/kf;$libs" "-DQT_ADDITIONAL_PACKAGES_PREFIX_PATH=$PWD/kf;$libs"
+          cmake --build build -- -k 0
+      - timeout-minutes: 120
+        run: packaging/ios/try-app.sh "$(find build -name passwordmanager.app -type d | head -1)" ios-screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-simulator
+          path: ios-screenshots
+          if-no-files-found: ignore

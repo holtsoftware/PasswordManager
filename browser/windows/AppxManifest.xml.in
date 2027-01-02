@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Windows only takes passkeys from programs that belong to a package. This one has no files of its own: they are where
+     the installer put them. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 com rescap">
+  <Identity Name="holtsoftware.PasswordManager" Publisher="@PM_PUBLISHER@" Version="@PROJECT_VERSION@.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Password Manager</DisplayName>
+    <PublisherDisplayName>holtsoftware</PublisherDisplayName>
+    <Logo>logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources><Resource Language="en-us"/></Resources>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26100.0" MaxVersionTested="10.0.26200.0"/></Dependencies>
+  <Capabilities><rescap:Capability Name="runFullTrust"/><rescap:Capability Name="unvirtualizedResources"/></Capabilities>
+  <Applications>
+    <Application Id="Passkeys" Executable="passwordmanager-passkeys.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="Password Manager" Description="Passkeys in Password Manager" BackgroundColor="transparent"
+                          Square150x150Logo="logo.png" Square44x44Logo="logo.png" AppListEntry="none"/>
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="passwordmanager-passkeys.exe" DisplayName="Password Manager">
+              <com:Class Id="2c0f6c5e-9a41-4f0b-b36d-510e7a94d823" DisplayName="Password Manager"/>
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

@@ -1,0 +1,248 @@
+#include "browserbridge.h"
+#include "passkeyrequest.h"
+#include "pm.h"
+#include "socketname.h"
+#include "vaultcontroller.h"
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <cstring>
+
+using namespace Qt::StringLiterals;
+using namespace pmx;
+
+namespace {
+
+constexpr quint32 maxMessage = 1024 * 1024;
+
+}
+
+BrowserBridge* BrowserBridge::create(QQmlEngine*, QJSEngine*)
+{
+    Q_ASSERT(instance_);
+    QJSEngine::setObjectOwnership(instance_, QJSEngine::CppOwnership);
+    return instance_;
+}
+
+BrowserBridge::BrowserBridge(VaultController* vault, QObject* parent) : QObject(parent), vault_(vault)
+{
+    server_.setSocketOptions(QLocalServer::UserAccessOption);
+    connect(&server_, &QLocalServer::newConnection, this, &BrowserBridge::onConnection);
+    connect(vault_, &VaultController::statusChanged, this, [this] {
+        if (vault_->status() != VaultController::Unlocked) {
+            allowed_.clear();
+            deny();
+        }
+    });
+}
+
+BrowserBridge::~BrowserBridge()
+{
+    // The server closes its sockets as it goes, and by then the rest of this object is gone.
+    for (auto* socket : server_.findChildren<QLocalSocket*>())
+        disconnect(socket, nullptr, this, nullptr);
+}
+
+QString BrowserBridge::defaultSocketPath()
+{
+    return browserSocketName();
+}
+
+bool BrowserBridge::listen(const QString& path)
+{
+    QLocalSocket probe; // don't take over from another running copy of the app
+    probe.connectToServer(path);
+    if (probe.waitForConnected(500))
+        return false;
+    QLocalServer::removeServer(path);
+    return server_.listen(path);
+}
+
+void BrowserBridge::onConnection()
+{
+    while (auto* socket = server_.nextPendingConnection()) {
+        connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+            allowed_.remove(socket);
+            if (asking_ == socket)
+                closeQuestion();
+            socket->deleteLater();
+        });
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket, data = QByteArray()]() mutable {
+            data += socket->readAll();
+            quint32 size = 0;
+            while (data.size() >= 4) {
+                std::memcpy(&size, data.constData(), 4);
+                if (size > maxMessage)
+                    return socket->abort();
+                if (data.size() - 4 < static_cast<qsizetype>(size))
+                    return;
+                const QJsonObject message = QJsonDocument::fromJson(data.mid(4, size)).object();
+                data.remove(0, 4 + static_cast<qsizetype>(size));
+                handle(socket, message);
+            }
+        });
+    }
+}
+
+void BrowserBridge::reply(QLocalSocket* socket, const QJsonObject& to, QJsonObject answer)
+{
+    if (!socket)
+        return;
+    answer[u"id"_s] = to[u"id"_s];
+    const QByteArray json = QJsonDocument(answer).toJson(QJsonDocument::Compact);
+    const auto size = static_cast<quint32>(json.size());
+    socket->write(reinterpret_cast<const char*>(&size), 4);
+    socket->write(json);
+    socket->flush();
+}
+
+void BrowserBridge::fail(QLocalSocket* socket, const QJsonObject& to, const QString& error) { reply(socket, to, {{u"error"_s, error}}); }
+
+void BrowserBridge::handle(QLocalSocket* socket, const QJsonObject& m)
+{
+    const QString action = m[u"action"_s].toString();
+    if (action == u"show") {
+        Q_EMIT showWindow();
+        return reply(socket, m, {});
+    }
+    if (vault_->status() != VaultController::Unlocked)
+        return fail(socket, m, u"locked"_s);
+    // The system asks for one passkey at a time, and each has its own question below.
+    const bool system = m[u"system"_s].toBool() && (action == u"passkeyCreate" || action == u"passkeyGet");
+    if (!system && !allowed_.contains(socket))
+        return ask(socket, m, {{u"kind"_s, u"connect"_s}});
+
+    if (action == u"logins" || action == u"fill") {
+        const auto entries = vault_->loginsFor(m[u"origin"_s].toString());
+        if (!entries)
+            return fail(socket, m, u"failed"_s);
+        if (action == u"logins")
+            return reply(socket, m, {{u"logins"_s, QJsonArray::fromVariantList(*entries)}});
+        // Only an entry that belongs to this site, whatever the extension asks for.
+        const QString wanted = m[u"entry"_s].toString();
+        for (const auto& e : *entries) {
+            if (e.toMap().value(u"entry"_s) != wanted)
+                continue;
+            const QVariantMap values = vault_->loginValues(wanted);
+            if (values.isEmpty())
+                break;
+            return reply(socket, m, QJsonObject::fromVariantMap(values));
+        }
+        return fail(socket, m, u"failed"_s);
+    }
+
+    const bool creating = action == u"passkeyCreate";
+    if (!creating && action != u"passkeyGet")
+        return fail(socket, m, u"unknown"_s);
+    // "fallback" lets the browser try its own passkeys instead.
+    const PasskeyRequest request(m, false);
+    const QString rpId = m[u"rpId"_s].toString();
+    if (!request.valid || (rpId != u"localhost" && isSharedDomain(rpId)))
+        return fail(socket, m, u"fallback"_s);
+    if (creating && !m[u"algorithms"_s].toArray().contains(-7) && !m[u"algorithms"_s].toArray().isEmpty())
+        return fail(socket, m, u"fallback"_s);
+    QVariantList entries;
+    for (const auto& v : vault_->openVaults()) {
+        List list;
+        if (pm_passkey_find(v.vault, &request.r, out(list)) != PM_OK)
+            return fail(socket, m, u"fallback"_s);
+        if (!creating) {
+            entries += passkeyEntries(v.id, list.get());
+            continue;
+        }
+        // For creating, the listed credentials are ones that must not exist yet.
+        if (request.r.credential_id_count > 0 && pm_list_count(list.get()) > 0)
+            return fail(socket, m, u"exists"_s);
+        List matching;
+        pm_vault_find_for_url(v.vault, request.origin, out(matching));
+        entries += passkeyEntries(v.id, matching.get());
+    }
+    if (!creating && entries.isEmpty())
+        return fail(socket, m, u"fallback"_s);
+    const QString wish = m[u"userVerification"_s].toString();
+    const QString verify = wish == u"discouraged" ? QString()
+        : vault_->systemUnlockEnabled() ? u"system"_s
+        : wish == u"required" ? u"password"_s : QString();
+    ask(socket, m, {{u"kind"_s, creating ? u"create"_s : u"get"_s}, {u"site"_s, rpId}, {u"user"_s, m[u"userName"_s].toString()},
+                    {u"entries"_s, entries}, {u"verify"_s, verify}});
+}
+
+void BrowserBridge::ask(QLocalSocket* socket, const QJsonObject& message, QVariantMap question)
+{
+    if (!question_.isEmpty())
+        return fail(socket, message, u"denied"_s); // one at a time
+    asking_ = socket;
+    request_ = message;
+    question_ = std::move(question);
+    Q_EMIT questionChanged();
+    Q_EMIT showWindow();
+}
+
+void BrowserBridge::closeQuestion()
+{
+    question_.clear();
+    asking_.clear();
+    request_ = {};
+    Q_EMIT questionChanged();
+}
+
+void BrowserBridge::deny()
+{
+    if (question_.isEmpty())
+        return;
+    fail(asking_, request_, u"denied"_s);
+    closeQuestion();
+}
+
+void BrowserBridge::allow(const QString& entry, const QString& password)
+{
+    if (question_.isEmpty())
+        return;
+    const QVariantMap question = question_;
+    const QJsonObject request = request_;
+    const QPointer<QLocalSocket> socket = asking_;
+    closeQuestion();
+    if (!socket)
+        return;
+    if (question[u"kind"_s].toString() == u"connect") {
+        allowed_.insert(socket);
+        return handle(socket, request);
+    }
+    const auto finish = [=, this](bool verified) {
+        if (!socket)
+            return;
+        if (!verified || vault_->status() != VaultController::Unlocked)
+            return fail(socket, request, u"denied"_s);
+        answerPasskey(socket, request, entry, true);
+    };
+    const QString verify = question[u"verify"_s].toString();
+    if (verify == u"system")
+        vault_->verifyWithSystem(this, finish);
+    else if (verify == u"password")
+        vault_->verifyPassword(password, this, finish);
+    else
+        answerPasskey(socket, request, entry, false);
+}
+
+void BrowserBridge::answerPasskey(QLocalSocket* socket, const QJsonObject& m, const QString& entry, bool verified)
+{
+    const bool creating = m[u"action"_s].toString() == u"passkeyCreate";
+    const PasskeyRequest request(m, verified);
+    const Ref ref = fromRef(entry);
+    pm_vault* vault = entry.isEmpty() ? vault_->shownVault().vault : vault_->openVault(ref.vaultId);
+    std::unique_ptr<pm_passkey_answer, Deleter<pm_passkey_answer_free>> answer;
+    const pm_status status = creating
+        ? pm_passkey_create(vault, &request.r, entry.isEmpty() ? nullptr : &ref.id, out(answer))
+        : pm_passkey_get(vault, &request.r, &ref.id, out(answer));
+    if (status != PM_OK) {
+        vault_->reportError(status);
+        return fail(socket, m, u"denied"_s);
+    }
+    if (creating)
+        vault_->entriesChanged();
+    const auto part = [&](pm_passkey_part p) { return passkeyPart(answer.get(), p); };
+    reply(socket, m, {{u"credentialId"_s, part(PM_PASSKEY_CREDENTIAL_ID)}, {u"clientDataJSON"_s, part(PM_PASSKEY_CLIENT_DATA_JSON)},
+                      {u"authenticatorData"_s, part(PM_PASSKEY_AUTHENTICATOR_DATA)}, {u"attestationObject"_s, part(PM_PASSKEY_ATTESTATION_OBJECT)},
+                      {u"publicKey"_s, part(PM_PASSKEY_PUBLIC_KEY)}, {u"signature"_s, part(PM_PASSKEY_SIGNATURE)}, {u"userId"_s, part(PM_PASSKEY_USER_ID)}});
+}
