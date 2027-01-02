@@ -118,7 +118,9 @@ struct Factory : winrt::implements<Factory, IClassFactory> {
             return E_POINTER;
         *out = nullptr;
         lastUsed = GetTickCount64();
-        return outer ? CLASS_E_NOAGGREGATION : winrt::make<Plugin>().as(iid, out);
+        if (outer)
+            return CLASS_E_NOAGGREGATION;
+        return winrt::make<Plugin>().as(iid, out);
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL) noexcept override { return S_OK; }
 };

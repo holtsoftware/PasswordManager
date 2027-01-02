@@ -66,7 +66,7 @@ jobs:
       - run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$env:KF_PREFIX"
           "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-      - run: cmake --build build
+      - run: cmake --build build -- -k 0 # report all errors
       - name: Test
         run: |
           $env:PATH = "$env:KF_PREFIX\bin;$env:PATH"

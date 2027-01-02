@@ -235,9 +235,15 @@ final class Walkthrough: XCTestCase {
         let offer = login.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'password' AND elementType != %d AND elementType != %d",
             XCUIElement.ElementType.secureTextField.rawValue, XCUIElement.ElementType.staticText.rawValue)).firstMatch
         XCTAssertTrue(offer.waitForExistence(timeout: 20), "The keyboard offers no passwords")
-        offer.tap()
         let ourOffer = login.buttons["Password Manager"] // iOS asks which app to use
-        XCTAssertTrue(ourOffer.waitForExistence(timeout: 20), "iOS doesn't offer our app")
+        // Once, iOS ignored the tap on a slow simulator.
+        for attempt in 1...3 where !ourOffer.exists && offer.exists {
+            print("Tapping the keyboard's offer, attempt \(attempt)")
+            offer.tap()
+            if ourOffer.waitForExistence(timeout: 15) { break }
+        }
+        loginShot("26-which-app")
+        XCTAssertTrue(ourOffer.exists, "iOS doesn't offer our app")
         ourOffer.tap()
         sleep(6)
         loginShot("27-autofill")
