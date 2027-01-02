@@ -118,7 +118,7 @@ if [ -n "$crash" ]; then
     rm "$crash"
     result=142
 fi
-if [ $result = 142 ] || { [ $result != 0 ] && grep -qE "main thread busy|Timed out while" "$out/walkthrough-1.txt"; }; then # too slow, rather than wrong
+if [ $result = 142 ] || { [ $result != 0 ] && grep -qE "main thread busy|Timed out while|UI activation timed out" "$out/walkthrough-1.txt" "$out/live.txt"; }; then # too slow, rather than wrong
     echo "::warning::The iOS app or its simulator froze. See the folder 'recorded'. Trying once more."
     mkdir -p "$out/frozen" && mv "$out"/[0-9]*.png "$out"/[0-9]*.txt "$out/frozen"
     kill $logger 2>/dev/null

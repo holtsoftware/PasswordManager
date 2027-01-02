@@ -128,7 +128,12 @@ final class Walkthrough: XCTestCase {
         tap("OK")
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(
             NSPredicate(format: "label IN %@", ["Allow", "OK"] as NSArray)).firstMatch
-        if allow.waitForExistence(timeout: 10) { allow.tap() } // iOS asks once whether the app may use it
+        // iOS asks once whether the app may use it. Unanswered, the question stays in front of everything else.
+        XCTAssertTrue(allow.waitForExistence(timeout: 90), "iOS didn't ask whether the app may use Face ID")
+        for _ in 1...3 where allow.exists {
+            allow.tap()
+            sleep(3)
+        }
         sleep(5)
         shot("10-asking-first-time")
         for _ in 1...4 { showFace(matching: true) } // ignored unless it is being asked for, which can take a while
